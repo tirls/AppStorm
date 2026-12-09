@@ -1,0 +1,116 @@
+name: ipatool update
+
+# Weekly: if majd/ipatool main has moved past IPATOOL_REVISION in
+# Resources/Scripts/build.ipatool.sh, push a branch ipatool/<sha> that pins the
+# new revision, build it with the Build App workflow and open a pull request
+# that reports the build result. Merging the pull request releases a new
+# version through Build App.
+#
+# Opening the pull request needs Settings -> Actions -> General ->
+# "Allow GitHub Actions to create and approve pull requests". Without it the
+# run summary links to the branch so the pull request can be opened by hand.
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ipatool-update
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.detect.outputs.changed }}
+      branch: ${{ steps.detect.outputs.branch }}
+      current: ${{ steps.detect.outputs.current }}
+      latest: ${{ steps.detect.outputs.latest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Compare pinned and upstream ipatool
+        id: detect
+        run: |
+          set -euo pipefail
+          script=Resources/Scripts/build.ipatool.sh
+          current=$(sed -n 's/^IPATOOL_REVISION="\([0-9a-f]\{40\}\)"$/\1/p' "$script")
+          latest=$(git ls-remote https://github.com/majd/ipatool.git refs/heads/main | cut -f1)
+          if [ -z "$current" ] || [ -z "$latest" ]; then
+            echo "::error::could not read the pinned ($current) or upstream ($latest) ipatool revision"
+            exit 1
+          fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+          if [ "$current" = "$latest" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "ipatool is up to date at ${current:0:7}." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          branch="ipatool/${latest:0:7}"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Branch $branch already exists; merge or delete it first." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          sed -i "s/^IPATOOL_REVISION=\"$current\"$/IPATOOL_REVISION=\"$latest\"/" "$script"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Update ipatool to ${latest:0:7}" \
+            -m "https://github.com/majd/ipatool/compare/${current:0:7}...${latest:0:7}"
+          git push origin "$branch"
+
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: detect
+    if: needs.detect.outputs.changed == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.detect.outputs.branch }}
+
+  pull-request:
+    needs: [detect, build]
+    if: always() && needs.detect.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.detect.outputs.branch }}
+          CURRENT: ${{ needs.detect.outputs.current }}
+          LATEST: ${{ needs.detect.outputs.latest }}
+          RESULT: ${{ needs.build.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$RESULT" = "success" ]; then
+            status="✅ iOS and macOS builds passed with the new revision."
+          else
+            status="❌ The build failed ($RESULT). ipatool may have changed code that IPAToolBridge/overlay or the patches in build.ipatool.sh depend on; see the run log before merging."
+          fi
+          body=$(printf '%s\n\n%s\n\n%s\n%s\n' \
+            "Pins ipatool to [\`${LATEST:0:7}\`](https://github.com/majd/ipatool/commit/$LATEST)." \
+            "$status" \
+            "- Upstream changes: https://github.com/majd/ipatool/compare/${CURRENT:0:7}...${LATEST:0:7}" \
+            "- Build run: $RUN_URL")
+          if ! gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "Update ipatool to ${LATEST:0:7}" --body "$body"; then
+            url="https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1"
+            echo "::warning::Could not open a pull request. Enable 'Allow GitHub Actions to create and approve pull requests', or open it here: $url"
+            echo "Open the pull request by hand: $url" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "$status" >> "$GITHUB_STEP_SUMMARY"

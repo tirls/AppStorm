@@ -1,0 +1,11 @@
+// Version.xcconfig
+// Single source of truth for version numbers.
+//
+// MARKETING_VERSION is the base version. CI builds add one to the patch for
+// every commit after the one that last changed this line (1.0.0, 1.0.1, ...)
+// and use the total commit count as the build number; see
+// Resources/Scripts/version.sh. Edit the line to start a new series (1.1.0).
+// Local Xcode builds use the values below as they are.
+
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 0

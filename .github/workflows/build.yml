@@ -1,0 +1,225 @@
+name: Build App
+
+# Every push to main builds the iOS app and publishes a GitHub release
+# v<version> with AppStorm.ipa and a SideStore source (sidestore.json).
+# Pull requests, feat/** branches and the ipatool update workflow only build.
+#
+# Stable links to the newest release:
+#   https://github.com/<owner>/<repo>/releases/latest/download/AppStorm.ipa
+#   https://github.com/<owner>/<repo>/releases/latest/download/sidestore.json
+#
+# The macOS app is not built or released: it does not include the ipatool
+# Store engine yet. Resources/Scripts/compile.release.osx.sh still builds it.
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref to build (used by the ipatool update workflow)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0 # Resources/Scripts/version.sh counts commits
+
+      # Kept outside the checkout: the compile script starts with `git clean -fdx`.
+      # (The runner context is not available in job-level env, hence this step.)
+      - name: Set cache directories
+        run: |
+          echo "APPSTORM_IPATOOL_WORK=$RUNNER_TEMP/IPATool" >> "$GITHUB_ENV"
+          echo "APPSTORM_SPM_DIR=$RUNNER_TEMP/SourcePackages" >> "$GITHUB_ENV"
+
+      - name: Select newest non-beta Xcode
+        id: xcode
+        run: |
+          set -euo pipefail
+          best_path=""
+          best_ver=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            info="$app/Contents/Info.plist"
+            [ -f "$info" ] || continue
+            # Skip beta/release-candidate installs.
+            case "$(printf '%s' "$app" | tr '[:upper:]' '[:lower:]')" in
+              *beta*|*_rc*) continue ;;
+            esac
+            ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info" 2>/dev/null || true)"
+            [ -n "$ver" ] || continue
+            if [ -z "$best_ver" ] || [ "$(printf '%s\n%s\n' "$best_ver" "$ver" | sort -V | tail -1)" = "$ver" ]; then
+              best_ver="$ver"
+              best_path="$app"
+            fi
+          done
+          if [ -z "$best_path" ]; then
+            echo "::error::No non-beta Xcode found"
+            exit 1
+          fi
+          echo "Selected Xcode $best_ver at $best_path"
+          sudo xcode-select -s "$best_path"
+          xcodebuild -version
+          # Cache keys below include the exact Xcode build, so a runner image
+          # update rebuilds Unicorn with the new SDK instead of reusing it.
+          echo "build=$(xcodebuild -version | awk '/Build version/ { print $3 }')" >> "$GITHUB_OUTPUT"
+          unicorn=$(sed -n 's/^UNICORN_REVISION="\([0-9a-f]*\)"$/\1/p' Resources/Scripts/build.ipatool.sh)
+          echo "unicorn=$unicorn" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure iOS platform is installed
+        run: xcodebuild -downloadPlatform iOS || true
+
+      - name: Install Procursus
+        uses: dhinakg/procursus-action@main
+        with:
+          packages: ldid findutils sed coreutils make
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false # cached below, keyed on the pinned ipatool revision
+
+      # Unicorn (TCI interpreter) is the slowest part of the ipatool bridge
+      # (about 4 minutes) and only changes with UNICORN_REVISION or Xcode.
+      - name: Cache Unicorn
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/IPATool/unicorn-*.tar.gz
+            ${{ runner.temp }}/IPATool/unicorn-${{ steps.xcode.outputs.unicorn }}
+            ${{ runner.temp }}/IPATool/unicorn-build-iphoneos
+          key: unicorn-${{ steps.xcode.outputs.unicorn }}-xcode-${{ steps.xcode.outputs.build }}-ios17
+
+      # Go's module and build caches are content-addressed: an older cache
+      # (restore-keys) is safe to reuse, Go recompiles whatever changed.
+      - name: Cache Go
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/Library/Caches/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('Resources/Scripts/build.ipatool.sh', 'IPAToolBridge/**') }}
+          restore-keys: go-${{ runner.os }}-
+
+      # Swift package checkouts and binary artifacts; Xcode re-verifies them
+      # against Package.resolved, so a partial match is safe too.
+      - name: Cache Swift packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-${{ hashFiles('AppStorm.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'AppStorm.xcworkspace/xcshareddata/swiftpm/configuration/mirrors.json') }}
+          restore-keys: spm-
+
+      # Output outside the repo: the compile scripts begin with `git clean -fdx`.
+      - name: Build
+        run: |
+          chmod +x Resources/Scripts/compile.release.mobile.ci.sh
+          ./Resources/Scripts/compile.release.mobile.ci.sh "$(pwd)" "${RUNNER_TEMP}/AppStorm.ipa"
+
+      - name: Check release privacy
+        run: python3 Resources/Scripts/check.release.privacy.py "${RUNNER_TEMP}/AppStorm.ipa"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AppStorm.ipa
+          path: ${{ runner.temp }}/AppStorm.ipa
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build-ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Compute version
+        id: version
+        run: |
+          set -euo pipefail
+          read -r version build < <(bash Resources/Scripts/version.sh .)
+          {
+            echo "version=$version"
+            echo "build=$build"
+            echo "tag=v$version"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release v$version (build $build)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write release notes
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
+          if [ -n "$previous" ]; then
+            git log --first-parent --format='- %s' "$previous..HEAD" > dist/notes.md
+            printf '\n[Changes since %s](https://github.com/%s/compare/%s...%s)\n' \
+              "$previous" "$GITHUB_REPOSITORY" "$previous" "$TAG" >> dist/notes.md
+          else
+            git log -1 --format='- %s' > dist/notes.md
+          fi
+          ipatool=$(sed -n 's/^IPATOOL_REVISION="\([0-9a-f]\{40\}\)"$/\1/p' Resources/Scripts/build.ipatool.sh)
+          printf '\nipatool: [%s](https://github.com/majd/ipatool/commit/%s)\n' "${ipatool:0:7}" "$ipatool" >> dist/notes.md
+          cat dist/notes.md
+
+      - name: Write SideStore source
+        run: |
+          python3 Resources/Scripts/sidestore.source.py \
+            --ipa dist/AppStorm.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "${{ steps.version.outputs.tag }}" \
+            --expect-version "${{ steps.version.outputs.version }}" \
+            --notes-file dist/notes.md \
+            --output dist/sidestore.json
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          set -euo pipefail
+          assets=(dist/AppStorm.ipa dist/sidestore.json)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "App Storm $VERSION ($BUILD)" \
+              --notes-file dist/notes.md \
+              --latest
+          fi
+          {
+            echo ""
+            echo "- IPA: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/AppStorm.ipa"
+            echo "- SideStore source: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/sidestore.json"
+          } >> "$GITHUB_STEP_SUMMARY"

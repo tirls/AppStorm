@@ -1,0 +1,33 @@
+{
+  "object" : [
+    {
+      "mirror" : "https://github.com/tirls/ApplePackage",
+      "original" : "https://github.com/Lakr233/ApplePackage"
+    },
+    {
+      "mirror" : "https://github.com/tirls/ColorfulX",
+      "original" : "https://github.com/Lakr233/ColorfulX"
+    },
+    {
+      "mirror" : "https://github.com/tirls/ColorVector.git",
+      "original" : "https://github.com/Lakr233/ColorVector.git"
+    },
+    {
+      "mirror" : "https://github.com/tirls/Digger",
+      "original" : "https://github.com/Lakr233/Digger"
+    },
+    {
+      "mirror" : "https://github.com/tirls/MSDisplayLink.git",
+      "original" : "https://github.com/Lakr233/MSDisplayLink.git"
+    },
+    {
+      "mirror" : "https://github.com/tirls/openssl-spm.git",
+      "original" : "https://github.com/Lakr233/openssl-spm.git"
+    },
+    {
+      "mirror" : "https://github.com/tirls/SpringInterpolation.git",
+      "original" : "https://github.com/Lakr233/SpringInterpolation.git"
+    }
+  ],
+  "version" : 1
+}
