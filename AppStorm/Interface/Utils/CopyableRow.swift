@@ -1,6 +1,6 @@
 //
 //  CopyableRow.swift
-//  Asspp
+//  AppStorm
 //
 
 import SwiftUI

@@ -1,10 +1,10 @@
 //
 //  LocalCertificateAuthority.swift
-//  Asspp
+//  AppStorm
 //
 //  The TLS identity of the on-device install server. iOS installs an app from
 //  an itms-services manifest only over HTTPS with a trusted certificate, so
-//  Asspp serves https://localhost.tirls.cn:<port> (public DNS points that
+//  App Storm serves https://localhost.tirls.cn:<port> (public DNS points that
 //  name to 127.0.0.1) with a certificate from a CA the user trusts once.
 //
 //  The CA is created on this device the first time it is needed. Its private

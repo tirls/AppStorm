@@ -1,6 +1,6 @@
 //
 //  AppleComponents.swift
-//  Asspp
+//  AppStorm
 //
 //  The Apple components (several hundred MB transferred, about 78 MB on disk) that
 //  ipatool's Store engine downloads on first use. Views that show their state

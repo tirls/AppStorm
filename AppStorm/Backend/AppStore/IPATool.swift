@@ -1,6 +1,6 @@
 //
 //  IPATool.swift
-//  Asspp
+//  AppStorm
 //
 //  Store authentication and download requests through ipatool's local Store AMD
 //  and kbsync implementation. Available only in builds that ran

@@ -1,6 +1,6 @@
 //
 //  AppDelegate+macOS.swift
-//  Asspp
+//  AppStorm
 //
 
 #if canImport(AppKit) && !canImport(UIKit)

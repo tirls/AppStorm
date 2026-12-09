@@ -1,6 +1,6 @@
 //
 //  PackageManifest.swift
-//  Asspp
+//  AppStorm
 //
 //  Created by 秋星桥 on 2024/7/13.
 //
@@ -61,7 +61,7 @@ class PackageManifest: Identifiable, Codable, Hashable, Equatable {
         self.package = package
         guard let url = URL(string: downloadOutput.downloadURL) else {
             throw NSError(
-                domain: "Asspp.Download",
+                domain: "AppStorm.Download",
                 code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "Invalid download URL: \(downloadOutput.downloadURL)"],
             )
