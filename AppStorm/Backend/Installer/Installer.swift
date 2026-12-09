@@ -17,7 +17,15 @@ class Installer: Identifiable, @unchecked Sendable {
     @ObservationIgnored let id: UUID
     @ObservationIgnored let app: Application
     @ObservationIgnored let archive: AppStore.AppPackage
-    @ObservationIgnored let port = Int.random(in: 4000 ... 8000)
+    /// Safe local port range strictly above all WebKit/WHATWG restricted ports
+    /// (highest is 10080; previously 4000...8000 included blocked ports such as
+    /// 4045, 4190, 5060, 5061, 6000, 6566, 6665-6669, 6697) and below iOS
+    /// ephemeral ports (49152+).
+    static func randomSafePort() -> Int {
+        Int.random(in: 18000 ... 48000)
+    }
+
+    @ObservationIgnored let port = Installer.randomSafePort()
 
     enum Status {
         case ready
