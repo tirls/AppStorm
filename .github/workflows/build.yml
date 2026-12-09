@@ -207,10 +207,10 @@ jobs:
         run: |
           set -euo pipefail
           assets=(dist/AppStorm.ipa dist/sidestore.json)
-          # Builds of consecutive pushes can finish out of order. Only the
-          # commit that is still the tip of main may become "Latest"; the
-          # latest/download links (IPA and SideStore source) follow that flag,
-          # so an older build finishing last must not take it back.
+          # Runs can finish out of order. Only the commit that is still the tip
+          # of main may become "Latest"; the latest/download links (IPA and
+          # SideStore source) follow that flag, so an older build finishing
+          # last must not take it back.
           main_sha=$(git ls-remote origin refs/heads/main | cut -f1)
           latest=true
           if [ "$main_sha" != "$GITHUB_SHA" ]; then
@@ -220,8 +220,16 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber
           else
+            # The release API answers HTTP 403 when GITHUB_TOKEN asks it to
+            # create a tag on a commit that changes .github/workflows. Push the
+            # tag with git first (the commit is already on main), then release
+            # that existing tag.
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+              git tag "$TAG" "$GITHUB_SHA"
+              git push origin "refs/tags/$TAG"
+            fi
             gh release create "$TAG" "${assets[@]}" \
-              --target "$GITHUB_SHA" \
+              --verify-tag \
               --title "App Storm $VERSION ($BUILD)" \
               --notes-file dist/notes.md \
               --latest="$latest"
