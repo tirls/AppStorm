@@ -3,8 +3,8 @@ name: ipatool update
 # Weekly: if majd/ipatool main has moved past IPATOOL_REVISION in
 # Resources/Scripts/build.ipatool.sh, push a branch ipatool/<sha> that pins the
 # new revision, build it with the Build App workflow and open a pull request
-# that reports the build result. Merging the pull request releases a new
-# version through Build App.
+# that reports the build result. After merging it, release by hand: Actions ->
+# Build App -> Run workflow on main.
 #
 # Opening the pull request needs Settings -> Actions -> General ->
 # "Allow GitHub Actions to create and approve pull requests". Without it the

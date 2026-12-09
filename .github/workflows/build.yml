@@ -1,8 +1,10 @@
 name: Build App
 
-# Every push to main builds the iOS app and publishes a GitHub release
-# v<version> with AppStorm.ipa and a SideStore source (sidestore.json).
-# Pull requests, feat/** branches and the ipatool update workflow only build.
+# Releases are manual: Actions -> Build App -> Run workflow on main builds the
+# iOS app and publishes a GitHub release v<version> with AppStorm.ipa and a
+# SideStore source (sidestore.json). Pushes do not build or release anything.
+# Pull requests to main build automatically; running the workflow on any other
+# branch, and the ipatool update workflow, only build.
 #
 # Stable links to the newest release:
 #   https://github.com/<owner>/<repo>/releases/latest/download/AppStorm.ipa
@@ -12,8 +14,6 @@ name: Build App
 # Store engine yet. Resources/Scripts/compile.release.osx.sh still builds it.
 
 on:
-  push:
-    branches: [main, "feat/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -82,11 +82,6 @@ jobs:
       - name: Ensure iOS platform is installed
         run: xcodebuild -downloadPlatform iOS || true
 
-      - name: Install Procursus
-        uses: dhinakg/procursus-action@main
-        with:
-          packages: ldid findutils sed coreutils make
-
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -140,7 +135,10 @@ jobs:
           path: ${{ runner.temp }}/AppStorm.ipa
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Only a direct manual run on main releases. The ipatool update workflow
+    # calls this one with inputs.ref set to an unmerged branch; even when that
+    # workflow is itself run by hand on main, its build must not be released.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.ref
     needs: [build-ios]
     runs-on: ubuntu-latest
     permissions:

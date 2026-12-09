@@ -51,10 +51,10 @@ xcconfig hierarchy: `Debug.xcconfig`/`Release.xcconfig` → `Base.xcconfig` → 
 
 ## CI and Releases
 
-- `.github/workflows/build.yml` builds the iOS IPA (with the ipatool bridge) on pushes, pull requests and `feat/**`; the macOS app is not built or released (no ipatool engine there yet). It caches Unicorn, Go and Swift packages outside the checkout (`APPSTORM_IPATOOL_WORK`, `APPSTORM_SPM_DIR`). On a push to `main` it also publishes release `v<version>` with `AppStorm.ipa` and `sidestore.json` (a SideStore/AltStore source written by `Resources/Scripts/sidestore.source.py` from the IPA's own Info.plist).
+- `.github/workflows/build.yml` builds the iOS IPA (with the ipatool bridge) on pull requests to `main` and when run by hand (`workflow_dispatch`); pushes trigger nothing. the macOS app is not built or released (no ipatool engine there yet). It caches Unicorn, Go and Swift packages outside the checkout (`APPSTORM_IPATOOL_WORK`, `APPSTORM_SPM_DIR`). Run by hand on `main`, it also publishes release `v<version>` (marked Latest only if that commit is still main's tip) with `AppStorm.ipa` and `sidestore.json` (a SideStore/AltStore source written by `Resources/Scripts/sidestore.source.py` from the IPA's own Info.plist).
 - Swift packages hosted under `github.com/Lakr233` resolve through forks under `github.com/tirls` via `AppStorm.xcworkspace/xcshareddata/swiftpm/configuration/mirrors.json`. openssl-spm is pinned to `4.0.2`, a tag that exists only in `tirls/openssl-spm` and downloads the identical `libssl.xcframework.zip` (same checksum) from that fork's `storage.4.0.1` release.
-- `.github/workflows/ipatool-update.yml` runs weekly, pushes `ipatool/<sha>` when ipatool's main moves, builds it through `build.yml` (`workflow_call`) and opens a pull request with the result.
-- `.github/workflows/download-checks.yml` runs `Resources/Scripts/check.downloads.sh`.
+- `.github/workflows/ipatool-update.yml` runs weekly, pushes `ipatool/<sha>` when ipatool's main moves, builds it through `build.yml` (`workflow_call`) and opens a pull request with the result; merging it does not release, run Build App on `main` for that.
+- `.github/workflows/download-checks.yml` runs `Resources/Scripts/check.downloads.sh` on pull requests to `main` and by hand.
 
 ## Architecture
 

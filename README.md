@@ -88,10 +88,10 @@ App Storm 使用全新的独立 Bundle ID（`io.github.tirls.AppStorm`），可�
 
 更多桥接实现细节见 [IPATOOL_BRIDGE.md](./Resources/Document/IPATOOL_BRIDGE.md)。
 
-## 自动构建与发布
+## 构建与发布
 
-- `main` 分支的每次提交都会由 GitHub Actions 自动编译，并发布附带 `AppStorm.ipa` 与 `sidestore.json` 的 Release。
-- 基础版本号位于 `Configuration/Version.xcconfig`，`main` 分支每新增一个提交 patch 号自动递增。在 **设置 → 关于** 中可查看版本号、构建号及当前集成的 ipatool 提交版本。
+- 推送代码不会触发构建。发布时在 GitHub Actions 中手动运行 **Build App**（选择 `main` 分支），编译后发布附带 `AppStorm.ipa` 与 `sidestore.json` 的 Release；向 `main` 发起的 Pull Request 会自动编译检查。
+- 基础版本号位于 `Configuration/Version.xcconfig`，`main` 分支每新增一个提交 patch 号自动递增，因此两次发布之间有多个提交时，版本号会跳过中间的数字。在 **设置 → 关于** 中可查看版本号、构建号及当前集成的 ipatool 提交版本。
 - 每周定时工作流会自动检测 `majd/ipatool` 上游更新并创建附带编译验证结果的 Pull Request。
 
 ## 自行编译

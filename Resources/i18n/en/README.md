@@ -90,8 +90,8 @@ More details: [IPATOOL_BRIDGE.md](../../../Resources/Document/IPATOOL_BRIDGE.md)
 
 ## Releases
 
-- Every commit on `main` is built by GitHub Actions and published as a release with `AppStorm.ipa` and `sidestore.json`.
-- The base version lives in `Configuration/Version.xcconfig`, and every commit on `main` increments the patch number. **Settings → About** displays the version, build number, and pinned ipatool revision.
+- Pushes do not trigger builds. To release, run **Build App** by hand in GitHub Actions on `main`; it publishes a release with `AppStorm.ipa` and `sidestore.json`. Pull requests to `main` are built automatically.
+- The base version lives in `Configuration/Version.xcconfig`, and every commit on `main` increments the patch number, so releases skip numbers when several commits land between them. **Settings → About** displays the version, build number, and pinned ipatool revision.
 - A weekly workflow checks `majd/ipatool` for updates and opens a pull request with the build result.
 
 ## Building

@@ -1,9 +1,10 @@
 name: Store download checks
+# Runs on pull requests to main, or by hand (Actions -> Run workflow); pushes
+# do not trigger it.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
