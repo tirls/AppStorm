@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$RESULT" = "success" ]; then
-            status="✅ iOS and macOS builds passed with the new revision."
+            status="✅ The iOS build passed with the new revision."
           else
             status="❌ The build failed ($RESULT). ipatool may have changed code that IPAToolBridge/overlay or the patches in build.ipatool.sh depend on; see the run log before merging."
           fi

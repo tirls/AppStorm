@@ -22,10 +22,12 @@ xcodebuild -workspace AppStorm.xcworkspace -scheme AppStorm -configuration Debug
 # Build for iOS simulator
 xcodebuild -workspace AppStorm.xcworkspace -scheme AppStorm -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 16' build | xcbeautify
 
-# CI release build (iOS IPA, unsigned)
+# CI release build (iOS IPA, unsigned). Starts with `git clean -fdx` + `git reset --hard`, deleting
+# uncommitted work and ignored files (Developer.xcconfig), so it refuses to run outside CI. To run it
+# locally, the user commits or stashes first and sets APPSTORM_ALLOW_CLEAN=1; agents never set it.
 ./Resources/Scripts/compile.release.mobile.ci.sh "$(pwd)" "$(pwd)/AppStorm.ipa"
 
-# macOS zip (builds, but is not released)
+# macOS zip (builds, but is not released). Same CI-only guard as above.
 ./Resources/Scripts/compile.release.osx.sh "$(pwd)" "$(pwd)/AppStorm.zip"
 ```
 

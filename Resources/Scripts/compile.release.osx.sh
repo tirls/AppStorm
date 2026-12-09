@@ -2,6 +2,16 @@
 
 set -euo pipefail
 
+# This script starts with `git clean -fdx` and `git reset --hard`: it deletes
+# uncommitted changes and ignored files such as Configuration/Developer.xcconfig.
+# It runs on CI (CI=true). For a local release build, commit or stash first and
+# set APPSTORM_ALLOW_CLEAN=1.
+if [ "${CI:-}" != "true" ] && [ "${APPSTORM_ALLOW_CLEAN:-}" != "1" ]; then
+    echo "[-] refusing to run outside CI: this script discards uncommitted and ignored files." >&2
+    echo "[-] Commit or stash your work, then rerun with APPSTORM_ALLOW_CLEAN=1." >&2
+    exit 1
+fi
+
 SRCROOT=$(realpath "$1")
 TARGET_IPA=$2
 

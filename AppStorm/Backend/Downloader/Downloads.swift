@@ -138,9 +138,21 @@ class Downloads {
                     switch completion {
                     case let .success(url):
                         Task.detached {
+                            // The request may have been deleted (on its own or by
+                            // Delete All Downloads) while the transfer finished.
+                            // Writing its IPA now would leave a file no list shows.
+                            guard await self.isTracked(request) else {
+                                try? FileManager.default.removeItem(at: url)
+                                return
+                            }
                             do {
                                 try await self.finalize(manifest: request, preparedContentAt: url)
                                 await MainActor.run {
+                                    guard self.isTracked(request) else {
+                                        // Deleted during signature injection.
+                                        request.delete()
+                                        return
+                                    }
                                     request.state.complete()
                                     self.refreshRunningTaskCount()
                                     self.saveManifests()
@@ -219,9 +231,20 @@ class Downloads {
     }
 
     func removeAll() {
-        manifests.forEach { $0.delete() }
+        logger.info("deleting all download requests")
+        // Stop running transfers first, as delete(request:) does; otherwise they
+        // keep downloading and write IPAs that no longer belong to any request.
+        for request in manifests {
+            DiggerManager.shared.cancelTask(for: request.url)
+            request.delete()
+        }
         manifests.removeAll()
         registeredCallbacks.removeAll()
+        lastProgressUpdates.removeAll()
         refreshRunningTaskCount()
+    }
+
+    private func isTracked(_ request: PackageManifest) -> Bool {
+        manifests.contains { $0.id == request.id }
     }
 }

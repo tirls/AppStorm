@@ -8,7 +8,7 @@ device itself.
 
 ## A CA per device
 
-Since 4.3 no certificate or key ships in the repository or the app. The first
+No certificate or key ships in the repository or the app. The first
 time the installer needs one, `LocalCertificateAuthority` creates on the device:
 
 - a CA certificate, `App Storm Local CA <date>`, valid for 10 years, with a critical
@@ -35,14 +35,6 @@ device, and then the new CA must be installed and trusted again.
 `LocalCertificateAuthority.hostname` is the only place the host appears. The
 host needs a public A record pointing to `127.0.0.1`; changing it creates a new
 CA on the next launch.
-
-## Before 4.3
-
-Earlier versions bundled a leaf certificate and key for `localhost.qaq.wiki`,
-issued by "Asspp Local Installation CA" of the original Asspp project, whose CA
-key was held by its author. That certificate expires on 2027-10-20 and could not
-be renewed here. Remove that profile from Settings → General → VPN & Device
-Management after upgrading.
 
 ## Release checks
 

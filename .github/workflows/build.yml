@@ -209,6 +209,16 @@ jobs:
         run: |
           set -euo pipefail
           assets=(dist/AppStorm.ipa dist/sidestore.json)
+          # Builds of consecutive pushes can finish out of order. Only the
+          # commit that is still the tip of main may become "Latest"; the
+          # latest/download links (IPA and SideStore source) follow that flag,
+          # so an older build finishing last must not take it back.
+          main_sha=$(git ls-remote origin refs/heads/main | cut -f1)
+          latest=true
+          if [ "$main_sha" != "$GITHUB_SHA" ]; then
+            latest=false
+            echo "::notice::main has moved to ${main_sha:0:7}; publishing $TAG without marking it Latest"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber
           else
@@ -216,7 +226,7 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "App Storm $VERSION ($BUILD)" \
               --notes-file dist/notes.md \
-              --latest
+              --latest="$latest"
           fi
           {
             echo ""
