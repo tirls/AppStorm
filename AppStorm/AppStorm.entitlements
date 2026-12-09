@@ -8,7 +8,7 @@
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)io.github.tirls.Asspp</string>
+		<string>$(AppIdentifierPrefix)io.github.tirls.AppStorm</string>
 	</array>
 </dict>
 </plist>

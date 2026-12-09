@@ -15,7 +15,7 @@ class AppStore {
     private var _accounts = Persist<[UserAccount]>(
         key: "Accounts",
         defaultValue: [],
-        engine: KeychainStorage(service: "io.github.tirls.Asspp.Accounts"),
+        engine: KeychainStorage(service: "io.github.tirls.AppStorm.Accounts"),
     )
 
     var accounts: [UserAccount] {
@@ -34,7 +34,7 @@ class AppStore {
     private var _deviceIdentifier = Persist<String>(
         key: "DeviceIdentifier",
         defaultValue: "",
-        engine: KeychainStorage(service: "io.github.tirls.Asspp.DeviceIdentifier"),
+        engine: KeychainStorage(service: "io.github.tirls.AppStorm.DeviceIdentifier"),
     )
 
     var deviceIdentifier: String {
