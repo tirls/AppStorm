@@ -24,6 +24,7 @@ import (
 	"unsafe"
 
 	"github.com/majd/ipatool/v2/internal/sap/assets"
+	"github.com/majd/ipatool/v2/internal/sap/unicorn"
 	"github.com/majd/ipatool/v2/pkg/appstore"
 )
 
@@ -32,6 +33,7 @@ func main() {}
 func init() {
 	assets.SetProgressHandler(func(line string) { logf("%s", line) })
 	appstore.AssppDiagnostics = func(line string) { logf("%s", redact(line)) }
+	unicorn.AssppDiagnostics = func(line string) { logf("%s", line) }
 }
 
 const logLimit = 200

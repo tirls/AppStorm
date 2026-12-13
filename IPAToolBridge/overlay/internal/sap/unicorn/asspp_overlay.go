@@ -12,9 +12,12 @@
 //
 // iOS also caps an app's virtual address space. When Unicorn cannot map its
 // buffer it prints "Could not allocate dynamic translator buffer" and calls
-// exit(1), closing App Storm during sign-in. Every live engine holds its own
-// buffer, so iOS asks for the largest buffer that can be mapped right now,
-// from Unicorn's default down to a floor that sign-in does not fill.
+// exit(1), closing App Storm during sign-in. One Store AMD proof runs up to
+// five engines at once (the ADI runtime, adid, fairplayd, the FairPlay kernel
+// client and AppleMediaServices), each with its own buffer, so 1 GB each
+// asked for 5 GB. iOS caps each buffer at 256 MB and, if even that cannot be
+// mapped, takes the largest size that can, down to a floor that sign-in does
+// not fill. Each choice is logged so the sizes can be checked on a device.
 
 package unicorn
 
@@ -25,19 +28,27 @@ import (
 )
 
 const (
-	iosTranslationBufferMax = 1 << 30
+	iosTranslationBufferMax = 256 << 20
 	iosTranslationBufferMin = 64 << 20
 )
+
+// AssppDiagnostics receives the translation buffer chosen for each engine.
+var AssppDiagnostics func(string)
 
 func configureEngine(engine *Engine) error {
 	if runtime.GOOS != "ios" {
 		return configureEngineBounded(engine)
 	}
 
+	size := iosTranslationBufferSize()
+	if AssppDiagnostics != nil {
+		AssppDiagnostics(fmt.Sprintf("Unicorn engine: translation buffer %d MB", size>>20))
+	}
+
 	control := uint32(ucCtlTCGBufferSize |
 		ucCtlArgumentCount<<26 |
 		ucCtlIOWrite<<30)
-	if err := engine.err(engine.api.ctl(engine.handle, control, iosTranslationBufferSize())); err != nil {
+	if err := engine.err(engine.api.ctl(engine.handle, control, size)); err != nil {
 		return fmt.Errorf("configure Unicorn translation buffer: %w", err)
 	}
 

@@ -343,14 +343,37 @@ enum IPATool {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result<Output, Error> {
+                    let start = Date()
+                    let result = Result<Output, Error> {
                         try decode(operation: operation, response: call(operation: operation, body: body))
-                    })
+                    }
+                    logResourceUsage(operation: operation, since: start)
+                    continuation.resume(with: result)
                 }
             }
         } onCancel: {
             if let requestID { cancel(requestID: requestID) }
         }
+    }
+
+    /// Store operations run Apple components in Unicorn, which is costly on
+    /// iOS: log each operation's duration with the app's memory footprint, its
+    /// peak and its virtual address space, which Unicorn's buffers fill first.
+    private static func logResourceUsage(operation: String, since start: Date) {
+        let seconds = Date().timeIntervalSince(start)
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard status == KERN_SUCCESS else {
+            logger.info("ipatool \(operation) took \(String(format: "%.1f", seconds)) s")
+            return
+        }
+        let megabytes = { (bytes: UInt64) in bytes >> 20 }
+        logger.info("ipatool \(operation) took \(String(format: "%.1f", seconds)) s; footprint \(megabytes(info.phys_footprint)) MB, peak \(megabytes(UInt64(max(info.ledger_phys_footprint_peak, 0)))) MB, virtual \(megabytes(info.virtual_size)) MB")
     }
 
     private static func invoke<Output: Decodable>(_ operation: String, _ request: some Encodable) throws -> Output {
