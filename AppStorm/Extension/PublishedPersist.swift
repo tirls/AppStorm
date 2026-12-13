@@ -44,23 +44,41 @@ class FileStorage: PersistProvider {
     }
 }
 
+/// Items stay in this device's keychain: they are not synced through iCloud
+/// Keychain and not restored to another device from a backup.
 class KeychainStorage: PersistProvider {
     private let keychain: Keychain
+    /// Earlier versions wrote iCloud-synced items under the same service.
+    private let legacySynced: Keychain
 
     init(service: String) {
-        keychain = Keychain(service: service).synchronizable(true)
+        keychain = Keychain(service: service)
+            .synchronizable(false)
+            .accessibility(.afterFirstUnlockThisDeviceOnly)
+        legacySynced = Keychain(service: service).synchronizable(true)
     }
 
     func data(forKey key: String) throws -> Data? {
-        try keychain.getData(key)
+        if let data = try keychain.getData(key, ignoringAttributeSynchronizable: false) {
+            return data
+        }
+        guard let data = try legacySynced.getData(key, ignoringAttributeSynchronizable: false) else {
+            return nil
+        }
+        // Move the synced item into this device's keychain, then delete the
+        // synced copy so it leaves iCloud Keychain.
+        try keychain.set(data, key: key, ignoringAttributeSynchronizable: false)
+        try legacySynced.remove(key, ignoringAttributeSynchronizable: false)
+        return data
     }
 
     func set(_ data: Data?, forKey key: String) throws {
         if let data {
-            try keychain.set(data, key: key)
+            try keychain.set(data, key: key, ignoringAttributeSynchronizable: false)
         } else {
-            try keychain.remove(key)
+            try keychain.remove(key, ignoringAttributeSynchronizable: false)
         }
+        try? legacySynced.remove(key, ignoringAttributeSynchronizable: false)
     }
 }
 

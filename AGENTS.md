@@ -77,7 +77,7 @@ SwiftUI views organized by feature: Account, Search, Download, Installed (macOS 
 ### Key Patterns
 
 - **Observation**: `AppStore`, `Downloads`, `Installer`, `DeviceManager`, `PackageManifest` all use `@Observable` (not legacy `ObservableObject`).
-- **Persistence**: Custom `@PublishedPersist` / `@Persist` property wrappers (in `Extension/PublishedPersist.swift`) back properties to file storage (`Documents/Config/`) or Keychain. Accounts stored in Keychain; downloads and settings use file storage.
+- **Persistence**: Custom `@PublishedPersist` / `@Persist` property wrappers (in `Extension/PublishedPersist.swift`) back properties to file storage (`Documents/Config/`) or Keychain. Accounts are stored in this device's Keychain (not iCloud-synced, after-first-unlock, this device only; synced items from older versions are moved on first read). Passwords are never stored: sign-in keeps only Apple's session, and an expired session means signing in again. Downloads and settings use file storage; download records keep the account's email and region without credentials.
 - **Platform branching**: Heavy use of `#if os(macOS)` / `#if os(iOS)` / `#if canImport(UIKit)` for platform-specific code paths.
 - **Singletons**: `AppStore.this`, `Downloads.this` are `@MainActor` singletons.
 - **Localization**: English + Simplified Chinese (zh-Hans) via `.xcstrings` format in `AppStorm/App/`.

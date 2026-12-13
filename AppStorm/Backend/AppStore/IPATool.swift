@@ -179,8 +179,9 @@ enum IPATool {
             var authCode: String
         }
         var account: IPAToolAccount = try await run("login", Request(email: email, password: password, authCode: code))
-        // Re-authentication after the session expires needs the password again.
-        account.password = password
+        // The password is used for this sign-in only. When the session expires
+        // the user signs in again instead of App Storm replaying a saved password.
+        account.password = nil
         if account.email.isEmpty {
             account.email = email
         }

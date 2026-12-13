@@ -339,18 +339,18 @@
         }
       }
     },
-    "Add an Apple ID to start downloading IPA packages." : {
+    "Add an Apple ID to start downloading IPA packages. Accounts stay on this device and are not synced to your other devices." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add an Apple ID to start downloading IPA packages."
+            "value" : "Add an Apple ID to start downloading IPA packages. Accounts stay on this device and are not synced to your other devices."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加 Apple ID 以开始下载 IPA 软件包。"
+            "value" : "添加 Apple ID 以开始下载 IPA 软件包。账户只保存在本机，不会同步到您的其他设备。"
           }
         }
       }
@@ -431,6 +431,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "App Store 需要此国家代码来确定软件包所在区域。"
+          }
+        }
+      }
+    },
+    "App Storm does not save your password. If the session has expired or acquiring a license fails, sign in again with your password." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Storm does not save your password. If the session has expired or acquiring a license fails, sign in again with your password."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Storm 不会保存您的密码。如果会话已过期或获取许可证失败，请输入密码重新登录。"
           }
         }
       }
@@ -1329,6 +1345,22 @@
         }
       }
     },
+    "For on-device installation, tap Install Certificate, install the downloaded profile in iOS Settings, then turn on full trust for this certificate in Settings → General → About → Certificate Trust Settings. The certificate was created on this device and only works for %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For on-device installation, tap Install Certificate, install the downloaded profile in iOS Settings, then turn on full trust for this certificate in Settings → General → About → Certificate Trust Settings. The certificate was created on this device and only works for %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要在本机安装，请点“安装证书”，在 iOS 设置中安装下载的描述文件，然后在 设置 → 通用 → 关于本机 → 证书信任设置 中打开这个证书的完全信任。这个证书是在本机上生成的，只对 %@ 有效。"
+          }
+        }
+      }
+    },
     "General" : {
       "localizations" : {
         "en" : {
@@ -1357,22 +1389,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "生成设备 GUID"
-          }
-        }
-      }
-    },
-    "Grant local network permission to install apps and communicate with system services." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grant local network permission to install apps and communicate with system services."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "授予本地网络权限以安装应用并与系统服务通信。"
           }
         }
       }
@@ -1472,22 +1488,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "如何安装软件？"
-          }
-        }
-      }
-    },
-    "If you fail to acquire a license for a product, rotating the password token may help. This will use the initial password to authenticate with the App Store again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "If you fail to acquire a license for a product, rotating the password token may help. This will use the initial password to authenticate with the App Store again."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "如果获取产品许可证失败，轮换密码令牌可能会有帮助。这将使用初始密码重新向 App Store 进行身份验证。"
           }
         }
       }
@@ -1671,6 +1671,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安装中"
+          }
+        }
+      }
+    },
+    "Keep App Storm open until the installation finishes. If it fails while a proxy app is running, let %@ connect directly." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep App Storm open until the installation finishes. If it fails while a proxy app is running, let %@ connect directly."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装完成前请保持 App Storm 打开。如果在代理 App 运行时安装失败，请让 %@ 直连。"
           }
         }
       }
@@ -2260,22 +2276,6 @@
         }
       }
     },
-    "Rotate Token" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rotate Token"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "轮换令牌"
-          }
-        }
-      }
-    },
     "Save" : {
       "localizations" : {
         "en" : {
@@ -2552,6 +2552,54 @@
         }
       }
     },
+    "Sign In Again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign In Again"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新登录"
+          }
+        }
+      }
+    },
+    "Sign in again to renew this account's session. App Storm does not save your password; it is used only for this sign-in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in again to renew this account's session. App Storm does not save your password; it is used only for this sign-in."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新登录以更新此账户的会话。App Storm 不保存您的密码，它只用于这次登录。"
+          }
+        }
+      }
+    },
+    "Sign In Required" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign In Required"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要重新登录"
+          }
+        }
+      }
+    },
     "Sign in to your account." : {
       "localizations" : {
         "en" : {
@@ -2602,22 +2650,6 @@
         }
       }
     },
-    "Success" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Success"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "成功"
-          }
-        }
-      }
-    },
     "Tell us the bundle ID of the app to initiate a direct download. Useful to download apps that are no longer available in App Store." : {
       "localizations" : {
         "en" : {
@@ -2646,6 +2678,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "账户会话已过期。请重新登录此账户。"
+          }
+        }
+      }
+    },
+    "The account's session has expired or was saved by an earlier version. App Storm does not save passwords, so enter the password to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The account's session has expired or was saved by an earlier version. App Storm does not save passwords, so enter the password to continue."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此账户的会话已过期，或是由旧版本保存的。App Storm 不保存密码，请输入密码以继续。"
           }
         }
       }
@@ -2726,6 +2774,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此账户用于下载此软件包。如果您选择使用 AirDrop，目标设备必须登录或曾登录此账户，并至少安装一个应用。"
+          }
+        }
+      }
+    },
+    "This account needs to sign in again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account needs to sign in again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此账户需要重新登录。"
           }
         }
       }
@@ -3022,40 +3086,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "您使用地区 %@ 搜索了此软件包"
-          }
-        }
-      }
-    },
-    "Your account is saved in your Keychain and will be synced across devices with the same iCloud account signed in." : {
-      "comment" : "A description of how the user's account is stored and synced.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your account is saved in your Keychain and will be synced across devices with the same iCloud account signed in."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "您的账户保存在钥匙串中，并将在登录相同 iCloud 账户的设备之间同步。"
-          }
-        }
-      }
-    },
-    "Your accounts are saved in your Keychain and will be synced across devices with the same iCloud account signed in." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your accounts are saved in your Keychain and will be synced across devices with the same iCloud account signed in."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "您的账户保存在钥匙串中，并将在登录相同 iCloud 账户的设备之间同步。"
           }
         }
       }
@@ -3669,22 +3699,6 @@
         }
       }
     },
-    "Grant local network permission to install apps. For on-device installation, tap Install Certificate, install the downloaded profile in iOS Settings, then turn on full trust for this certificate in Settings → General → About → Certificate Trust Settings. The certificate was created on this device and only works for %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grant local network permission to install apps. For on-device installation, tap Install Certificate, install the downloaded profile in iOS Settings, then turn on full trust for this certificate in Settings → General → About → Certificate Trust Settings. The certificate was created on this device and only works for %@."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安装 app 需要授予本地网络权限。要在本机安装，请点“安装证书”，在 iOS 设置中安装下载的描述文件，然后在 设置 → 通用 → 关于本机 → 证书信任设置 中打开这个证书的完全信任。这个证书是在本机上生成的，只对 %@ 有效。"
-          }
-        }
-      }
-    },
     "Downloaded %@" : {
       "localizations" : {
         "en" : {
@@ -3941,6 +3955,22 @@
         }
       }
     },
+    "Your accounts are saved in this device's Keychain and are not synced to iCloud. Passwords are not saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your accounts are saved in this device's Keychain and are not synced to iCloud. Passwords are not saved."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "您的账户保存在本机钥匙串中，不会同步到 iCloud，也不会保存密码。"
+          }
+        }
+      }
+    },
     "Your Accounts' Regions" : {
       "localizations" : {
         "en" : {
@@ -3953,6 +3983,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的账号所在地区"
+          }
+        }
+      }
+    },
+    "Your password is used only to sign in and is not saved. The session Apple returns is kept in this device's Keychain and is not synced to iCloud." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password is used only to sign in and is not saved. The session Apple returns is kept in this device's Keychain and is not synced to iCloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密码仅用于本次登录，不会被保存。Apple 返回的登录会话保存在本机钥匙串中，不会同步到 iCloud。"
           }
         }
       }

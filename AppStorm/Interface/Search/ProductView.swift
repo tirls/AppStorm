@@ -56,6 +56,9 @@ struct ProductView: View {
     var body: some View {
         Form {
             accountSelector
+            if let account, vm.needsSignIn(account) {
+                SignInAgainSection(account: account)
+            }
             buttons
             packageHeader
             packageDetails
@@ -104,10 +107,19 @@ struct ProductView: View {
         } message: {}
     }
 
-    /// Rotates the password token and requests a license for the current
-    /// account. Sets `licenseHint` to a success message; callers handle errors.
+    /// Requests a license for the current account. Sets `licenseHint` to a
+    /// success message; callers handle errors.
     private func acquireLicense() async throws {
         guard let account else { return }
+        do {
+            try await requestLicense(for: account)
+        } catch {
+            vm.noteFailure(error, accountID: account.id)
+            throw error
+        }
+    }
+
+    private func requestLicense(for account: AppStore.UserAccount) async throws {
         if IPATool.isAvailable {
             do {
                 try await IPATool.purchase(account: account.requireIPAToolAccount(), package: archive.package)
@@ -118,7 +130,6 @@ struct ProductView: View {
             }
         } else {
             try await vm.withAccount(id: account.id) { userAccount in
-                try await ApplePackage.Authenticator.rotatePasswordToken(for: &userAccount.account)
                 try await ApplePackage.Purchase.purchase(
                     account: &userAccount.account,
                     app: archive.package.software,
@@ -240,6 +251,9 @@ struct ProductView: View {
                     } catch {
                         if case ApplePackageError.licenseRequired = error, archive.package.software.price == 0 {
                             showLicenseAlert = true
+                        } else if error.isExpiredSession {
+                            // Retrying cannot help; the section above offers to sign in again.
+                            hint = Hint(message: error.localizedDescription, color: .red)
                         } else {
                             hint = Hint(message: String(localized: "Unable to retrieve download URL. Please try again later.") + "\n" + error.localizedDescription, color: .red)
                         }

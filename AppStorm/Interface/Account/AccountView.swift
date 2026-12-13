@@ -32,7 +32,7 @@ struct AccountView: View {
                                 Label("No Accounts", systemImage: "person.crop.circle.badge.questionmark")
                             },
                             description: {
-                                Text("Add an Apple ID to start downloading IPA packages.")
+                                Text("Add an Apple ID to start downloading IPA packages. Accounts stay on this device and are not synced to your other devices.")
                             },
                             actions: {
                                 Button("Add Account") { addAccount.toggle() }
@@ -60,9 +60,14 @@ struct AccountView: View {
         private var accountsTable: some View {
             Table(vm.accounts, selection: $selectedID) {
                 TableColumn("Email") { account in
-                    Text(account.account.email)
-                        .redacted(reason: .placeholder, isEnabled: vm.demoMode)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        Text(account.account.email)
+                            .redacted(reason: .placeholder, isEnabled: vm.demoMode)
+                        if vm.needsSignIn(account) {
+                            SignInRequiredIcon()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .width(min: 240, ideal: 400, max: .infinity)
 
@@ -128,7 +133,7 @@ struct AccountView: View {
                                 Label("No Accounts", systemImage: "person.crop.circle.badge.questionmark")
                             },
                             description: {
-                                Text("Add an Apple ID to start downloading IPA packages.")
+                                Text("Add an Apple ID to start downloading IPA packages. Accounts stay on this device and are not synced to your other devices.")
                             },
                             actions: {
                                 Button("Add Account") { addAccount.toggle() }
@@ -142,6 +147,9 @@ struct AccountView: View {
                                         HStack {
                                             Text(account.account.email)
                                                 .redacted(reason: .placeholder, isEnabled: vm.demoMode)
+                                            if vm.needsSignIn(account) {
+                                                SignInRequiredIcon()
+                                            }
                                             Spacer()
                                         }
                                         .badge(ApplePackage.Configuration.countryCode(for: account.account.store) ?? account.account.store)
@@ -150,7 +158,7 @@ struct AccountView: View {
                             } header: {
                                 Text("Apple IDs")
                             } footer: {
-                                Text("Your accounts are saved in your Keychain and will be synced across devices with the same iCloud account signed in.")
+                                Text("Your accounts are saved in this device's Keychain and are not synced to iCloud. Passwords are not saved.")
                             }
                         }
                         .formStyle(.grouped)
@@ -177,4 +185,14 @@ struct AccountView: View {
             }
         }
     #endif
+}
+
+/// Marks an account whose session must be renewed by signing in again.
+private struct SignInRequiredIcon: View {
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle.fill")
+            .foregroundStyle(.orange)
+            .accessibilityLabel(Text("Sign In Required"))
+            .help(Text("Sign In Required"))
+    }
 }

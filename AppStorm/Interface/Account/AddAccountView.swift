@@ -13,7 +13,10 @@ struct AddAccountView: View {
     @State private var vm = AppStore.this
     @Environment(\.dismiss) private var dismiss
 
-    @State private var email: String = ""
+    /// Set when signing in again to a saved account; the email is then fixed.
+    private let existingEmail: String?
+
+    @State private var email: String
     @State private var password: String = ""
     @State private var isPasswordHidden = true
 
@@ -25,6 +28,11 @@ struct AddAccountView: View {
     @State private var error: Error?
     @State private var components = AppleComponents.shared
 
+    init(email existingEmail: String? = nil) {
+        self.existingEmail = existingEmail
+        _email = State(initialValue: existingEmail ?? "")
+    }
+
     var body: some View {
         Form {
             Section {
@@ -35,6 +43,7 @@ struct AddAccountView: View {
                     .textContentType(.emailAddress)
                     .keyboardType(.emailAddress)
                 #endif
+                    .disabled(existingEmail != nil)
                 if isPasswordHidden {
                     SecureField("Password", text: $password)
                     #if os(iOS)
@@ -62,7 +71,11 @@ struct AddAccountView: View {
                     .disabled(password.isEmpty)
                 }
             } footer: {
-                Text("Your account is saved in your Keychain and will be synced across devices with the same iCloud account signed in.")
+                if existingEmail == nil {
+                    Text("Your password is used only to sign in and is not saved. The session Apple returns is kept in this device's Keychain and is not synced to iCloud.")
+                } else {
+                    Text("Sign in again to renew this account's session. App Storm does not save your password; it is used only for this sign-in.")
+                }
             }
             if codeRequired {
                 Section {
@@ -159,7 +172,7 @@ struct AddAccountView: View {
             .listStyle(.insetGrouped)
             .navigationBarTitleDisplayMode(.inline)
         #endif
-            .navigationTitle("Add Account")
+            .navigationTitle(existingEmail == nil ? String(localized: "Add Account") : String(localized: "Sign In Again"))
     }
 
     private func resetAuthentication() {

@@ -6,7 +6,6 @@
 //
 
 import ApplePackage
-import ButtonKit
 import SwiftUI
 
 struct AccountDetailView: View {
@@ -19,10 +18,13 @@ struct AccountDetailView: View {
         vm.accounts.first { $0.id == accountId }
     }
 
-    @State private var rotatingHint = ""
+    @State private var signInAgain = false
 
     var body: some View {
         Form {
+            if let account, vm.needsSignIn(account) {
+                SignInAgainSection(account: account)
+            }
             Section {
                 Button { copyToClipboard(account?.account.email) } label: {
                     Text(account?.account.email ?? "")
@@ -60,27 +62,11 @@ struct AccountDetailView: View {
                 SecureField(text: .constant(account?.account.passwordToken ?? "")) {
                     Text("Password Token")
                 }
-                AsyncButton {
-                    do {
-                        try await vm.rotate(id: account?.id ?? "")
-                        rotatingHint = String(localized: "Success")
-                    } catch {
-                        rotatingHint = error.localizedDescription
-                        throw error
-                    }
-                } label: {
-                    Text("Rotate Token")
-                }
-                .disabledWhenLoading()
+                Button("Sign In Again") { signInAgain = true }
             } header: {
                 Text("Password Token")
             } footer: {
-                if rotatingHint.isEmpty {
-                    Text("If you fail to acquire a license for a product, rotating the password token may help. This will use the initial password to authenticate with the App Store again.")
-                } else {
-                    Text(rotatingHint)
-                        .foregroundStyle(.red)
-                }
+                Text("App Storm does not save your password. If the session has expired or acquiring a license fails, sign in again with your password.")
             }
             Section {
                 Button("Delete") {
@@ -92,5 +78,8 @@ struct AccountDetailView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Account Details")
+        .sheet(isPresented: $signInAgain) {
+            SignInAgainSheet(email: account?.account.email ?? accountId)
+        }
     }
 }

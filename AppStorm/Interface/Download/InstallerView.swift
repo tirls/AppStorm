@@ -76,7 +76,7 @@
                     }
                 }
                 VStack {
-                    Text("Grant local network permission to install apps and communicate with system services.")
+                    Text("Keep App Storm open until the installation finishes. If it fails while a proxy app is running, let \(LocalCertificateAuthority.hostname) connect directly.")
                 }
                 .font(.system(.footnote, design: .rounded))
                 .foregroundStyle(.secondary)

@@ -14,7 +14,7 @@ library instead of porting that code.
 | Path | Purpose |
 |---|---|
 | `IPAToolBridge/overlay/pkg/appstore/appstore_asspp.go` | Copied into ipatool. `ResolveDownload` runs ipatool's download request chain and returns the package URL, sinfs and metadata without transferring the IPA. |
-| `IPAToolBridge/overlay/asspp/bridge/` | Copied into ipatool. cgo exports `AssppIPAToolCall`, `AssppIPAToolCancel`, `AssppIPAToolFree` (JSON in, JSON out). One ipatool session per account, state under Application Support. |
+| `IPAToolBridge/overlay/asspp/bridge/` | Copied into ipatool. cgo exports `AssppIPAToolCall`, `AssppIPAToolCancel`, `AssppIPAToolFree` (JSON in, JSON out). One ipatool session per account: its Store session, device provisioning and kbsync cache live in the iOS keychain (`keychain.go`, this device only, never synced), its cookie jar under Application Support. ipatool's saved password is dropped before it reaches the keychain or the app. |
 | `Resources/Scripts/build.ipatool.sh` | Fetches the pinned ipatool and Unicorn revisions, builds Unicorn's TCI interpreter (AArch64 guest, no JIT) and the Go c-archive for `iphoneos`, and writes `Configuration/IPATool.generated.xcconfig`. |
 | `IPAToolBridge/overlay/pkg/appstore/appstore_asspp_storefronts.go` | Seeds ipatool v2.8.0's storefront table. Later ipatool requests `availableStoreFronts` through the emulated Store client, which returns non-200 on iOS and breaks redownload. |
 | `IPAToolBridge/overlay/internal/sap/assets/asspp_overlay.go` | Memoized `assets.Load`, first-use progress and the status Settings shows; transferred bytes are counted per HTTP range request (`readRange`). `build.ipatool.sh` renames the wrapped ipatool functions and inserts two diagnostics in the download chain; it fails if those sources changed. |
@@ -37,6 +37,10 @@ asks for). `compile.release.mobile.ci.sh` runs it automatically; set `APPSTORM_I
 
 - Sign-in uses ipatool's native flow, including Store device provisioning. Accounts saved by
   older versions have no ipatool session and must sign in again before downloading.
+- The password is used for one sign-in only. When the password token expires, the user signs
+  in again from the account's details; App Storm does not replay a saved password.
+- State that earlier versions kept in `keychain.json` is moved into the keychain the first time
+  the account's session opens, and the file is deleted.
 - The first Store operation downloads and verifies the Apple components (several hundred MB transferred) from
   Apple's CDN (ranges of the macOS 27.0.1 restore image) into `Library/Caches/ipatool`.
   Nothing from Apple is bundled with the app.

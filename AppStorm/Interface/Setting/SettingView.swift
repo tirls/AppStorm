@@ -123,7 +123,7 @@ struct SettingView: View {
                 Text("Device")
             } footer: {
                 #if canImport(UIKit)
-                    Text("Grant local network permission to install apps. For on-device installation, tap Install Certificate, install the downloaded profile in iOS Settings, then turn on full trust for this certificate in Settings → General → About → Certificate Trust Settings. The certificate was created on this device and only works for \(LocalCertificateAuthority.hostname).")
+                    Text("For on-device installation, tap Install Certificate, install the downloaded profile in iOS Settings, then turn on full trust for this certificate in Settings → General → About → Certificate Trust Settings. The certificate was created on this device and only works for \(LocalCertificateAuthority.hostname).")
                 #else
                     Text("Grant local network permission to install apps. Install the SSL certificate through System Keychain.")
                 #endif

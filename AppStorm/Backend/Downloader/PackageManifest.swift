@@ -57,7 +57,9 @@ class PackageManifest: Identifiable, Codable, Hashable, Equatable {
     }
 
     init(account: AppStore.UserAccount, package: AppStore.AppPackage, downloadOutput: ApplePackage.DownloadOutput) throws {
-        self.account = account
+        // Download records are plain files; keep the account's credentials in
+        // the keychain only.
+        self.account = account.removingCredentials()
         self.package = package
         guard let url = URL(string: downloadOutput.downloadURL) else {
             throw NSError(
@@ -75,7 +77,8 @@ class PackageManifest: Identifiable, Codable, Hashable, Equatable {
     required init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
-        account = try container.decode(AppStore.UserAccount.self, forKey: .account)
+        // Records written by earlier versions carry the full account.
+        account = try container.decode(AppStore.UserAccount.self, forKey: .account).removingCredentials()
         package = try container.decode(AppStore.AppPackage.self, forKey: .package)
         url = try container.decode(URL.self, forKey: .url)
         signatures = try container.decode([ApplePackage.Sinf].self, forKey: .signatures)

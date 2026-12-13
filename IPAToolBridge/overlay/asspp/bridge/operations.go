@@ -94,7 +94,11 @@ func handleLogin(_ context.Context, data []byte) (interface{}, error) {
 		return nil, err
 	}
 
-	return output.Account, nil
+	// The password is used for this sign-in only; the app does not keep it.
+	account := output.Account
+	account.Password = ""
+
+	return account, nil
 }
 
 type sinfOutput struct {
