@@ -18,7 +18,7 @@ SRCROOT=$(cd "${1:-$(dirname "$0")/../..}" && pwd)
 # ipatool main (2026-11-17): Store AMD proofs, kbsync ent/download, native login,
 # purchase terms acceptance, purchase storefront correction, scoped-bag storefronts.
 IPATOOL_REPOSITORY="https://github.com/majd/ipatool.git"
-IPATOOL_REVISION="3b02b4c55576562f2a55284cda9db9a4411d3067"
+IPATOOL_REVISION="c06da8805a2093484781bdcf39d9995a6362b530"
 
 # Unicorn 2.1.1 with the TCI interpreter (no JIT, no executable memory), as
 # used by Asspp's earlier SAP work. Upstream Unicorn cannot run without JIT on iOS.
