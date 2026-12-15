@@ -27,7 +27,6 @@ struct PackageView: View {
 
     @Environment(\.dismiss) var dismiss
     #if os(iOS)
-        @State private var installer: Installer?
         @State private var error: String = ""
     #endif
     #if os(macOS)
@@ -71,18 +70,7 @@ struct PackageView: View {
                 #endif
                 #if os(iOS)
                     Section {
-                        AsyncButton {
-                            installer = try await Installer(archive: archive, path: url)
-                        } label: {
-                            Text("Install")
-                        }
-                        .disabledWhenLoading()
-                        .sheet(item: $installer) {
-                            installer?.destroy()
-                            installer = nil
-                        } content: {
-                            InstallerView(installer: $0)
-                        }
+                        InstallButton(manifest: pkg)
 
                         Button("Install via AirDrop") {
                             let newUrl = temporaryDirectory
@@ -102,6 +90,8 @@ struct PackageView: View {
                                 .foregroundStyle(.red)
                         }
                     }
+
+                    UpdateTrackingSection(manifest: pkg)
                 #endif
 
                 Section {

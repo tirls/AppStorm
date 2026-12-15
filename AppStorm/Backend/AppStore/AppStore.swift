@@ -160,6 +160,39 @@ class AppStore {
         accounts.filter { ApplePackage.Configuration.countryCode(for: $0.account.store) == region }
     }
 
+    enum LicenseResult {
+        case acquired
+        case alreadyOwned
+    }
+
+    /// Acquires a free app's license for the account.
+    func acquireLicense(accountID: UserAccount.ID, package: AppPackage) async throws -> LicenseResult {
+        do {
+            if IPATool.isAvailable {
+                guard let account = accounts.first(where: { $0.id == accountID }) else {
+                    throw AuthenticationError.accountNotFound
+                }
+                do {
+                    try await IPATool.purchase(account: account.requireIPAToolAccount(), package: package)
+                } catch let error as IPAToolError where error.code == "licenseAlreadyExists" {
+                    // Owning the license already is the outcome the user asked for.
+                    return .alreadyOwned
+                }
+            } else {
+                try await withAccount(id: accountID) { userAccount in
+                    try await ApplePackage.Purchase.purchase(
+                        account: &userAccount.account,
+                        app: package.software,
+                    )
+                }
+            }
+        } catch {
+            noteFailure(error, accountID: accountID)
+            throw error
+        }
+        return .acquired
+    }
+
     nonisolated func withAccount<T>(id: String, _ body: (inout UserAccount) async throws -> T) async throws -> T {
         guard var account = await accounts.first(where: { $0.id == id }) else {
             throw AuthenticationError.accountNotFound

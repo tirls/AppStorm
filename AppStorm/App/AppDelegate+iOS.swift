@@ -16,6 +16,19 @@
             Task { @MainActor in
                 self.observeDownloadCount()
             }
+            // The app uses scenes, so UIKit does not call the app delegate's
+            // own did-become-active method; the notification still posts.
+            // It also posts at launch: each time App Storm opens it compares
+            // the update list with the App Store.
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main,
+            ) { _ in
+                Task { @MainActor in
+                    UpdateTracker.this.checkIfNeeded()
+                }
+            }
             return true
         }
 

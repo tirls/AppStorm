@@ -87,4 +87,12 @@ extension Error {
         // ApplePackage reports it as an NSError with this text.
         return localizedDescription.localizedCaseInsensitiveContains("password token is expired")
     }
+
+    /// The account holds no license for the app.
+    var isLicenseRequired: Bool {
+        if case .licenseRequired = self as? ApplePackageError {
+            return true
+        }
+        return self as? IPAToolError == .licenseRequired
+    }
 }
