@@ -68,6 +68,22 @@ class AppStore {
 
     static let this = AppStore()
 
+    /// Accounts whose session Apple rejected during this run. App Storm keeps
+    /// no password to renew a session, so the UI offers to sign in again.
+    private(set) var expiredSessionIDs: Set<UserAccount.ID> = []
+
+    /// True when Store requests for this account fail until the user signs in
+    /// again: Apple rejected its session, or an earlier version saved the
+    /// account without an ipatool session.
+    func needsSignIn(_ account: UserAccount) -> Bool {
+        expiredSessionIDs.contains(account.id) || (IPATool.isAvailable && account.ipatool == nil)
+    }
+
+    func noteFailure(_ error: Error, accountID: UserAccount.ID) {
+        guard error.isExpiredSession else { return }
+        expiredSessionIDs.insert(accountID)
+    }
+
     static func normalizedDeviceIdentifier(_ value: String) -> String? {
         let identifier = value.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ":", with: "")
@@ -97,12 +113,19 @@ class AppStore {
         }
         ApplePackage.Configuration.deviceIdentifier = deviceIdentifier
         IPATool.configure(deviceIdentifier: deviceIdentifier)
+
+        // Earlier versions saved each account's password for automatic
+        // re-authentication. Drop it; sessions keep working until they expire.
+        if accounts.contains(where: \.containsPassword) {
+            accounts = accounts.map { $0.removingPassword() }
+            logger.info("removed saved passwords from stored accounts")
+        }
     }
 
     @discardableResult
     func save(email: String, account: ApplePackage.Account, ipatool: IPAToolAccount? = nil) throws -> UserAccount {
         logger.info("saving account for user")
-        let account = UserAccount(account: account, ipatool: ipatool)
+        let account = UserAccount(account: account, ipatool: ipatool).removingPassword()
         let updatedAccounts = (accounts.filter { $0.account.email != email } + [account])
             .sorted { $0.account.email < $1.account.email }
         do {
@@ -112,6 +135,7 @@ class AppStore {
         } catch {
             throw AccountStorageError()
         }
+        expiredSessionIDs.remove(account.id)
         return account
     }
 
@@ -124,6 +148,7 @@ class AppStore {
     func delete(id: UserAccount.ID) {
         logger.info("deleting account id: \(id)")
         accounts = accounts.filter { $0.id != id }
+        expiredSessionIDs.remove(id)
         IPATool.forget(email: id)
     }
 
@@ -139,7 +164,13 @@ class AppStore {
         guard var account = await accounts.first(where: { $0.id == id }) else {
             throw AuthenticationError.accountNotFound
         }
-        let result = try await body(&account)
+        let result: T
+        do {
+            result = try await body(&account)
+        } catch {
+            await noteFailure(error, accountID: id)
+            throw error
+        }
         let updatedAccount = account
         // Re-resolve by id: the accounts array may have been mutated (added,
         // removed, re-sorted) during the await, so the original index is stale.

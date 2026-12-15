@@ -15,6 +15,11 @@ struct ProductHistoryView: View {
 
     var body: some View {
         Form {
+            if let account = AppStore.this.accounts.first(where: { $0.id == vm.accountIdentifier }),
+               AppStore.this.needsSignIn(account)
+            {
+                SignInAgainSection(account: account)
+            }
             ForEach(vm.versionIdentifiers, id: \.self) { key in
                 if let aid = vm.accountIdentifier, let pkg = vm.package(for: key) {
                     Menu {

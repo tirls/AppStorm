@@ -65,6 +65,10 @@ struct AddDownloadView: View {
                 Text("Select an account to download this app")
             }
 
+            if let account, avm.needsSignIn(account) {
+                SignInAgainSection(account: account)
+            }
+
             Section {
                 AsyncButton {
                     guard let account else { return }

@@ -60,6 +60,9 @@ class Downloads {
         for idx in manifests.indices {
             manifests[idx].state.resetIfNotCompleted()
         }
+        // Rewrite the records once so credentials that earlier versions
+        // stored in them are removed from disk.
+        saveManifests()
         refreshRunningTaskCount()
     }
 

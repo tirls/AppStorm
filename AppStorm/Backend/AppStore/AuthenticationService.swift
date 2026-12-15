@@ -46,40 +46,6 @@ extension AppStore {
         }
     }
 
-    @MainActor
-    @discardableResult
-    func rotate(id: UserAccount.ID) async throws -> UserAccount? {
-        logger.info("starting account rotation for user id: \(id)")
-        guard let account = accounts.first(where: { $0.id == id }) else {
-            logger.error("account not found for rotation, id: \(id)")
-            throw AuthenticationError.accountNotFound
-        }
-        do {
-            let updatedAccount: UserAccount
-            if IPATool.isAvailable {
-                let ipatoolAccount = try await IPATool.login(
-                    email: account.account.email,
-                    password: account.account.password,
-                    code: "",
-                )
-                updatedAccount = try save(email: account.account.email, account: Self.appleAccount(from: ipatoolAccount), ipatool: ipatoolAccount)
-            } else {
-                let newAppleAccount = try await ApplePackage.Authenticator.authenticate(
-                    email: account.account.email,
-                    password: account.account.password,
-                    code: "",
-                    cookies: account.account.cookie,
-                )
-                updatedAccount = try save(email: account.account.email, account: newAppleAccount)
-            }
-            logger.info("account rotation successful for user id: \(id)")
-            return updatedAccount
-        } catch {
-            logger.error("account rotation failed for user id: \(id): \(error.localizedDescription)")
-            throw error
-        }
-    }
-
     /// ApplePackage's account model still drives the UI, search and storefront
     /// region. ipatool reports the storefront as "143465-19,29".
     nonisolated static func appleAccount(from account: IPAToolAccount) -> ApplePackage.Account {
@@ -90,7 +56,7 @@ extension AppStore {
         let names = (account.name ?? "").split(separator: " ", maxSplits: 1).map(String.init)
         return ApplePackage.Account(
             email: account.email,
-            password: account.password ?? "",
+            password: "",
             appleId: account.email,
             store: store,
             firstName: names.first ?? "",
@@ -109,5 +75,16 @@ extension AppStore.UserAccount {
     func requireIPAToolAccount() throws -> IPAToolAccount {
         guard let ipatool else { throw IPAToolError.passwordTokenExpired }
         return ipatool
+    }
+}
+
+extension Error {
+    /// Apple rejected the account's session (its password token).
+    var isExpiredSession: Bool {
+        if let error = self as? IPAToolError {
+            return error == .passwordTokenExpired
+        }
+        // ApplePackage reports it as an NSError with this text.
+        return localizedDescription.localizedCaseInsensitiveContains("password token is expired")
     }
 }

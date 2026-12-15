@@ -136,7 +136,8 @@ class Installer: Identifiable, @unchecked Sendable {
 
         var comps = URLComponents()
         comps.scheme = "http"
-        comps.host = "localhost"
+        // The server listens on IPv4 loopback only; "localhost" may try ::1 first.
+        comps.host = "127.0.0.1"
         comps.port = port
         comps.path = "/ca.crt"
         let url = comps.url!

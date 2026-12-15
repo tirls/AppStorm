@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +12,6 @@ import (
 
 	cookiejar "github.com/juju/persistent-cookiejar"
 	"github.com/majd/ipatool/v2/pkg/appstore"
-	"github.com/majd/ipatool/v2/pkg/keychain"
 	"github.com/majd/ipatool/v2/pkg/util/operatingsystem"
 )
 
@@ -126,7 +124,7 @@ func sessionFor(email string) (*session, error) {
 		return nil, fmt.Errorf("open cookie jar: %w", err)
 	}
 
-	ring, err := newFileKeychain(filepath.Join(directory, "keychain.json"))
+	ring, err := newSystemKeychain(directory)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +158,9 @@ func forget(email string) error {
 	delete(sessions, key)
 	sessionsMu.Unlock()
 
-	return os.RemoveAll(accountDirectory(cfg.StateDirectory, cfg.DeviceIdentifier, email))
+	directory := accountDirectory(cfg.StateDirectory, cfg.DeviceIdentifier, email)
+
+	return errors.Join(removeKeychainService(directory), os.RemoveAll(directory))
 }
 
 func (s *session) save() {
@@ -188,84 +188,4 @@ func (m fixedMachine) HomeDirectory() string { return m.home }
 
 func (fixedMachine) ReadPassword(int) ([]byte, error) {
 	return nil, errors.New("interactive input is not available")
-}
-
-// fileKeychain stores ipatool's state in the app container. Asspp applies iOS
-// data protection to the state directory; the container is private to the app.
-type fileKeychain struct {
-	mu     sync.Mutex
-	path   string
-	values map[string][]byte
-}
-
-var _ keychain.Keychain = (*fileKeychain)(nil)
-
-func newFileKeychain(path string) (*fileKeychain, error) {
-	ring := &fileKeychain{path: path, values: map[string][]byte{}}
-
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return ring, nil
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("read keychain state: %w", err)
-	}
-
-	if err := json.Unmarshal(data, &ring.values); err != nil {
-		// A corrupt file only loses provisioning and cached kbsync state.
-		ring.values = map[string][]byte{}
-	}
-
-	return ring, nil
-}
-
-func (k *fileKeychain) Get(key string) ([]byte, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-
-	value, ok := k.values[key]
-	if !ok {
-		// ipatool treats only fs.ErrNotExist / keyring.ErrKeyNotFound as "no saved
-		// account"; any other error aborts a first login without a storefront header.
-		return nil, fmt.Errorf("keychain item %q not found: %w", key, os.ErrNotExist)
-	}
-
-	return append([]byte(nil), value...), nil
-}
-
-func (k *fileKeychain) Set(key string, data []byte) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-
-	k.values[key] = append([]byte(nil), data...)
-
-	return k.persist()
-}
-
-func (k *fileKeychain) Remove(key string) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-
-	delete(k.values, key)
-
-	return k.persist()
-}
-
-func (k *fileKeychain) persist() error {
-	data, err := json.Marshal(k.values)
-	if err != nil {
-		return fmt.Errorf("encode keychain state: %w", err)
-	}
-
-	temporary := k.path + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
-		return fmt.Errorf("write keychain state: %w", err)
-	}
-
-	if err := os.Rename(temporary, k.path); err != nil {
-		return fmt.Errorf("replace keychain state: %w", err)
-	}
-
-	return nil
 }
