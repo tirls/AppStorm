@@ -17,6 +17,9 @@ class Installer: Identifiable, @unchecked Sendable {
     @ObservationIgnored let id: UUID
     @ObservationIgnored let app: Application
     @ObservationIgnored let archive: AppStore.AppPackage
+    /// Runs once the device has fetched the whole package, which is as close
+    /// as an over-the-air install comes to reporting that it finished.
+    @ObservationIgnored let onPayloadDelivered: (@MainActor () -> Void)?
     /// Safe local port range strictly above all WebKit/WHATWG restricted ports
     /// (highest is 10080; previously 4000...8000 included blocked ports such as
     /// 4045, 4190, 5060, 5061, 6000, 6566, 6665-6669, 6697) and below iOS
@@ -38,10 +41,11 @@ class Installer: Identifiable, @unchecked Sendable {
     @MainActor
     var status: Status = .ready
 
-    init(archive: AppStore.AppPackage, path packagePath: URL) async throws {
+    init(archive: AppStore.AppPackage, path packagePath: URL, onPayloadDelivered: (@MainActor () -> Void)? = nil) async throws {
         let id: UUID = .init()
         self.id = id
         self.archive = archive
+        self.onPayloadDelivered = onPayloadDelivered
         app = try await Self.setupApp(port: port, secured: true)
         logger.info("Installer app setup completed for ID: \(id)")
 
@@ -85,6 +89,7 @@ class Installer: Identifiable, @unchecked Sendable {
                         self.status = .completed(result)
                         if case .success = result {
                             logger.info("payload transfer completed for installer id: \(self.id)")
+                            self.onPayloadDelivered?()
                         } else {
                             logger.error("payload transfer failed for installer id: \(self.id)")
                         }
@@ -107,6 +112,7 @@ class Installer: Identifiable, @unchecked Sendable {
 
         let id: UUID = .init()
         self.id = id
+        onPayloadDelivered = nil
         archive = .init(software: .init(
             id: .random(),
             bundleID: "",

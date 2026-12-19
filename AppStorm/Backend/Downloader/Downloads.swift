@@ -70,8 +70,28 @@ class Downloads {
         _manifests.save()
     }
 
+    /// The request holding the version `archive` names. Matching on bundle ID
+    /// and the requested version identifier alone treated every unpinned
+    /// download of an app as the same, so a newer release looked downloaded.
     func downloadRequest(forArchive archive: AppStore.AppPackage) -> PackageManifest? {
-        manifests.first { $0.package.id == archive.id && $0.package.externalVersionID == archive.externalVersionID }
+        manifests.first { $0.holds(archive) }
+    }
+
+    /// Deletes completed downloads of older versions of the same app.
+    func removeOlderDownloads(than manifest: PackageManifest) {
+        let older = manifests.filter { other in
+            other.id != manifest.id
+                && other.package.id == manifest.package.id
+                && other.completed
+                && VersionOrder.isNewer(
+                    version: manifest.downloadedVersion, externalVersionID: manifest.externalVersionID,
+                    than: other.downloadedVersion, otherExternalVersionID: other.externalVersionID,
+                )
+        }
+        for request in older {
+            logger.info("removing older download \(request.id) of \(request.package.software.bundleID)")
+            delete(request: request)
+        }
     }
 
     func add(request: PackageManifest) -> PackageManifest {

@@ -111,32 +111,12 @@ struct ProductView: View {
     /// success message; callers handle errors.
     private func acquireLicense() async throws {
         guard let account else { return }
-        do {
-            try await requestLicense(for: account)
-        } catch {
-            vm.noteFailure(error, accountID: account.id)
-            throw error
+        switch try await vm.acquireLicense(accountID: account.id, package: archive.package) {
+        case .acquired:
+            licenseHint = Hint(message: String(localized: "Request Succeeded"), color: .green)
+        case .alreadyOwned:
+            licenseHint = Hint(message: String(localized: "This account already owns a license for this app."), color: .green)
         }
-    }
-
-    private func requestLicense(for account: AppStore.UserAccount) async throws {
-        if IPATool.isAvailable {
-            do {
-                try await IPATool.purchase(account: account.requireIPAToolAccount(), package: archive.package)
-            } catch let error as IPAToolError where error.code == "licenseAlreadyExists" {
-                // Owning the license already is the outcome the user asked for.
-                licenseHint = Hint(message: String(localized: "This account already owns a license for this app."), color: .green)
-                return
-            }
-        } else {
-            try await vm.withAccount(id: account.id) { userAccount in
-                try await ApplePackage.Purchase.purchase(
-                    account: &userAccount.account,
-                    app: archive.package.software,
-                )
-            }
-        }
-        licenseHint = Hint(message: String(localized: "Request Succeeded"), color: .green)
     }
 
     var packageHeader: some View {

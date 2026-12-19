@@ -9,6 +9,17 @@ import SwiftUI
 
 struct DownloadView: View {
     @State private var vm = Downloads.this
+    #if os(iOS)
+        @State private var tracker = UpdateTracker.this
+    #endif
+
+    private var isEmpty: Bool {
+        #if os(iOS)
+            vm.manifests.isEmpty && tracker.apps.isEmpty
+        #else
+            vm.manifests.isEmpty
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
@@ -19,7 +30,7 @@ struct DownloadView: View {
 
     private var content: some View {
         Group {
-            if vm.manifests.isEmpty {
+            if isEmpty {
                 ContentUnavailableView(
                     label: {
                         Label("No Downloads", systemImage: "arrow.down.circle")
@@ -36,8 +47,26 @@ struct DownloadView: View {
                 .padding()
             } else {
                 Form {
-                    packageList
+                    #if os(iOS)
+                        if !tracker.apps.isEmpty {
+                            UpdatesSection()
+                        }
+                    #endif
+                    Section {
+                        packageList
+                    } header: {
+                        #if os(iOS)
+                            if !tracker.apps.isEmpty, !vm.manifests.isEmpty {
+                                Text("Downloads")
+                            }
+                        #endif
+                    }
                 }
+                #if os(iOS)
+                .refreshable {
+                    await tracker.checkForUpdates()
+                }
+                #endif
             }
         }
         .formStyle(.grouped)
