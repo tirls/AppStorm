@@ -143,11 +143,11 @@ struct ProductView: View {
     var packageDetails: some View {
         Section {
             CopyableRow(label: "Bundle ID", value: archive.package.software.bundleID, monospaced: true)
-            Text("Developer")
-                .badge(archive.package.software.sellerName)
+            // Long values go through LabeledContent, which wraps them under the
+            // label; `.badge` squeezes the label away instead.
+            CopyableRow(label: "Developer", value: archive.package.software.sellerName)
             if !archive.package.software.primaryGenreName.isEmpty {
-                Text("Category")
-                    .badge(archive.package.software.primaryGenreName)
+                CopyableRow(label: "Category", value: archive.package.software.primaryGenreName)
             }
             if let formattedSize {
                 Text("Size")

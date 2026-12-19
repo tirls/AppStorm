@@ -48,11 +48,11 @@ struct PackageView: View {
                 CopyableRow(label: "Bundle ID", value: archive.software.bundleID, monospaced: true)
                 Text("Version")
                     .badge(archive.software.version)
-                Text("Developer")
-                    .badge(archive.software.sellerName)
+                // Long values go through LabeledContent, which wraps them under the
+                // label; `.badge` squeezes the label away instead.
+                CopyableRow(label: "Developer", value: archive.software.sellerName)
                 if !archive.software.primaryGenreName.isEmpty {
-                    Text("Category")
-                        .badge(archive.software.primaryGenreName)
+                    CopyableRow(label: "Category", value: archive.software.primaryGenreName)
                 }
                 Text("Compatibility")
                     .badge("\(archive.software.minimumOsVersion)+")

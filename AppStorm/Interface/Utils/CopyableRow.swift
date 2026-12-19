@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct CopyableRow: View {
-    let label: String
+    let label: LocalizedStringKey
     let value: String
     var monospaced: Bool = false
 
