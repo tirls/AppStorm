@@ -21,7 +21,10 @@ struct ProductHistoryView: View {
     var body: some View {
         let history = vm.history
         Form {
-            if let account = AppStore.this.accounts.first(where: { $0.id == vm.accountIdentifier }),
+            if login == nil {
+                Label("No account for region \(vm.region). Add one in the Accounts page.", systemImage: "person.crop.circle.badge.plus")
+                    .foregroundStyle(.secondary)
+            } else if let account = AppStore.this.accounts.first(where: { $0.id == vm.accountIdentifier }),
                AppStore.this.needsSignIn(account)
             {
                 SignInAgainSection(account: account)

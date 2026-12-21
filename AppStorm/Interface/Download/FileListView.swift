@@ -10,78 +10,47 @@ import ZIPFoundation
 
 struct FileListView: View {
     let packageURL: URL
-    let prefix: URL
+    private let directory: String
 
-    init(packageURL: URL, prefix: URL = .init(fileURLWithPath: "/")) {
+    @State private var contents: ArchiveContents?
+    @State private var message = ""
+    @State private var searchText = ""
+
+    init(packageURL: URL, directory: String = "/", contents: ArchiveContents? = nil) {
         self.packageURL = packageURL
-        self.prefix = prefix
-    }
-
-    @State var items: [Entry] = []
-    @State var message = ""
-    @State var searchText = ""
-
-    /// Parent path + lowercased file name precomputed once per entry, so
-    /// filtering on each keystroke is plain string comparison rather than three
-    /// URL allocations per entry.
-    private struct IndexedEntry {
-        let parent: String
-        let name: String
-        let entry: Entry
-    }
-
-    @State private var indexed: [IndexedEntry] = []
-
-    private func buildIndex(from entries: [Entry]) -> [IndexedEntry] {
-        entries.map { entry in
-            var path = entry.path
-            if !path.hasPrefix("/") {
-                path = "/" + path
-            }
-            let url = URL(fileURLWithPath: path)
-            return IndexedEntry(
-                parent: url.deletingLastPathComponent().path,
-                name: url.lastPathComponent.lowercased(),
-                entry: entry,
-            )
-        }
-    }
-
-    var interfaceItems: [Entry] {
-        let search = searchText.lowercased()
-        return indexed.compactMap { row in
-            guard row.parent == prefix.path else { return nil }
-            guard search.isEmpty || row.name.contains(search) else { return nil }
-            return row.entry
-        }
+        self.directory = directory
+        _contents = State(initialValue: contents)
     }
 
     var body: some View {
+        let items = contents?.items(in: directory, matching: searchText) ?? []
         Form {
             Section {
-                ForEach(interfaceItems, id: \.path) { item in
-                    switch item.type {
+                ForEach(items) { item in
+                    switch item.kind {
                     case .directory:
-                        NavigationLink(URL(fileURLWithPath: item.path).lastPathComponent) {
-                            FileListView(packageURL: packageURL, prefix: URL(fileURLWithPath: item.path))
+                        NavigationLink(item.name) {
+                            FileListView(packageURL: packageURL, directory: item.path, contents: contents)
                         }
                     case .file:
-                        NavigationLink(URL(fileURLWithPath: item.path).lastPathComponent) {
+                        NavigationLink(item.name) {
                             FileAnalysisView(packageURL: packageURL, relativePath: item.path)
                         }
                     case .symlink:
-                        Label(item.path, systemImage: "link")
+                        Label(item.name, systemImage: "link")
                     }
                 }
                 .font(.system(.footnote, design: .monospaced))
             } header: {
-                Text(String(format: "Content - %@", prefix.path))
+                Text("Content - \(directory)")
             } footer: {
-                if message.isEmpty {
-                    Text(String(format: "%d items", items.count))
-                } else {
+                if !message.isEmpty {
                     Text(message)
                         .foregroundStyle(.red)
+                } else if contents == nil {
+                    ProgressView()
+                } else {
+                    Text("\(items.count) items")
                 }
             }
         }
@@ -91,37 +60,29 @@ struct FileListView: View {
         #else
             .searchable(text: $searchText)
         #endif
-            .animation(.spring, value: items)
-            .onAppear {
-                Task {
-                    await MainActor.run {
-                        message = "Examining contents..."
-                    }
-                    do { try await loadContents() }
-                    catch {
-                        await MainActor.run { message = error.localizedDescription }
-                    }
+            .task {
+                guard contents == nil else { return }
+                message = ""
+                do {
+                    contents = try await Self.loadContents(at: packageURL)
+                } catch {
+                    message = error.localizedDescription
                 }
             }
             .navigationTitle("Contents")
     }
 
-    func loadContents() async throws {
-        let archive = try Archive(url: packageURL, accessMode: .read)
-        // list all files
-        var buildList = [Entry]()
-        let files = archive.makeIterator()
-        while let file = files.next() {
-            buildList.append(file)
+    private nonisolated static func loadContents(at url: URL) async throws -> ArchiveContents {
+        let archive = try Archive(url: url, accessMode: .read)
+        var contents = ArchiveContents()
+        for entry in archive {
+            try Task.checkCancellation()
+            switch entry.type {
+            case .directory: contents.insert(path: entry.path, kind: .directory)
+            case .file: contents.insert(path: entry.path, kind: .file)
+            case .symlink: contents.insert(path: entry.path, kind: .symlink)
+            }
         }
-        let index = buildIndex(from: buildList)
-        await MainActor.run {
-            items = buildList
-            indexed = index
-        }
-        try? await Task.sleep(nanoseconds: 100_000_000)
-        await MainActor.run {
-            message = ""
-        }
+        return contents
     }
 }

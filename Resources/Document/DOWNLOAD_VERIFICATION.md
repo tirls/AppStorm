@@ -27,10 +27,25 @@ The manifest checks use the workspace's ApplePackage models and disposable files
 | Catalog checks | Partial batch success, omitted and malformed offers, stale replies, retry timing, ignored builds |
 | Downloads | Account and platform selection, concurrent lookups, retention, multiple waiters, queue cancellation, finalization, late callbacks and a global limit of three |
 | Files and transport | Original paths, missing files, protected history, active readers, retries, collisions, interrupted responses and stale cache entries |
+| Archive browsing and search reset | Implicit and explicit ZIP directories, duplicate paths, filtering, symlinks and clearing only the four search preferences |
+
+## Simulator acceptance for PR #18
+
+On 2026-12-22, all three reported defects passed focused regression on an isolated iPhone 17 simulator running iOS 27.2. The Debug build used the app's normal services. AXe and simctl targeted the simulator by UDID in the background. Only the archive data was synthetic. Run the reset case last on a disposable simulator.
+
+| Case | Steps | Observed result |
+| --- | --- | --- |
+| Version history without an account | Search for GitHub while signed out, open a product and tap its version. Repeat in another storefront. | The page named the missing account's region and directed the user to Accounts. Verified US in English and Simplified Chinese, and AU in English. |
+| ZIP without directory records | Open Content Viewer on a completed sample containing only `Payload/Notes.app/Info.plist` and `Payload/Notes.app/Notes`. Repeat with both directory records appended. | Payload and Notes.app each appeared once. Both files were reachable. Info.plist extracted and opened for preview. Counts reflected the current folder in both languages. |
+| Search state after reset | Save a query, results, recent searches and a non-default AU region. Cancel reset, then confirm it in Settings. Relaunch twice and focus Search. | Cancel preserved the preferences. After confirmation both launches showed the default US region, no query, no recent suggestions and no cached results. Downloads were also empty. |
+
+The earlier exploratory run on `0bcdec8` recorded 57 passes, 2 failures and 18 blocked or out-of-scope cases. A second pass split overlapping scenarios into 44 checks, with 43 passes and one additional failure. The table above retests those three failures only. The counts from the two rounds overlap.
+
+The earlier runs exercised public Store search, a 51-item catalog lookup, Digger transfers on loopback and the app's OTA server with a local client. A separate temporary build simulated account and license responses, offline search, malformed catalog data, delayed replies and competing confirmations. These simulations did not involve purchases or device installation.
 
 ## Physical device acceptance
 
-**Status on 2026-12-21** — No physical device was connected. The iOS simulator launched in Simplified Chinese. The following checks remain unverified on hardware. Automated checks cover the underlying decisions.
+**Status on 2026-12-22** — The following checks remain unverified on hardware. The simulator runs did not establish certificate trust, install an IPA through iOS, or exercise real Store sign-in and license acquisition.
 
 Use disposable downloads and an authorized test account on a device set up for OTA. Record the device OS, build, result and any unexpected state. Keep account identifiers, asset URLs and credentials out of reports.
 

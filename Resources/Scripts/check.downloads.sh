@@ -4,6 +4,11 @@ download_repo_dir=$(cd "$(dirname "$0")/../.." && pwd)
 download_check_dir=$(mktemp -d)
 trap 'rm -rf "$download_check_dir"' EXIT
 cd "$download_repo_dir"
+swiftc AppStorm/Interface/Download/ArchiveContents.swift \
+    AppStorm/Interface/Search/SearchPreference.swift \
+    Resources/Tests/InterfaceStateChecks.swift -o "$download_check_dir/interface-state-checks"
+"$download_check_dir/interface-state-checks"
+
 swiftc AppStorm/Backend/AppStore/StoreProtocol.swift \
     AppStorm/Backend/AppStore/StoreDiagnostics.swift \
     AppStorm/Backend/AppStore/StoreDownloadProtocol.swift \
