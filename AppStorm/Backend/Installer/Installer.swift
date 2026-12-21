@@ -7,6 +7,7 @@
 
 import ApplePackage
 import Logging
+import os
 #if canImport(UIKit)
     import UIKit
 #endif
@@ -17,9 +18,6 @@ class Installer: Identifiable, @unchecked Sendable {
     @ObservationIgnored let id: UUID
     @ObservationIgnored let app: Application
     @ObservationIgnored let archive: AppStore.AppPackage
-    /// Runs once the device has fetched the whole package, which is as close
-    /// as an over-the-air install comes to reporting that it finished.
-    @ObservationIgnored let onPayloadDelivered: (@MainActor () -> Void)?
     /// Safe local port range strictly above all WebKit/WHATWG restricted ports
     /// (highest is 10080; previously 4000...8000 included blocked ports such as
     /// 4045, 4190, 5060, 5061, 6000, 6566, 6665-6669, 6697) and below iOS
@@ -30,22 +28,22 @@ class Installer: Identifiable, @unchecked Sendable {
 
     @ObservationIgnored let port = Installer.randomSafePort()
 
-    enum Status {
-        case ready
-        case sendingManifest
-        case sendingPayload
-        case completed(Result<Void, Error>)
-        case broken(Error)
-    }
+    @MainActor private var delivery = PackageDelivery()
+    @ObservationIgnored private var onDelivery: (@MainActor @Sendable () -> Void)?
+    @ObservationIgnored private var onShutdown: (@MainActor @Sendable () -> Void)?
+    @ObservationIgnored private let shuttingDown = OSAllocatedUnfairLock(initialState: false)
 
-    @MainActor
-    var status: Status = .ready
+    @MainActor var status: PackageDelivery.Status { delivery.status }
 
-    init(archive: AppStore.AppPackage, path packagePath: URL, onPayloadDelivered: (@MainActor () -> Void)? = nil) async throws {
+    init(
+        archive: AppStore.AppPackage, path packagePath: URL,
+        onDelivery: @escaping @MainActor @Sendable () -> Void,
+        onShutdown: @escaping @MainActor @Sendable () -> Void
+    ) async throws {
+        self.onDelivery = onDelivery
         let id: UUID = .init()
         self.id = id
         self.archive = archive
-        self.onPayloadDelivered = onPayloadDelivered
         app = try await Self.setupApp(port: port, secured: true)
         logger.info("Installer app setup completed for ID: \(id)")
 
@@ -60,41 +58,23 @@ class Installer: Identifiable, @unchecked Sendable {
                     "Content-Type": "text/html",
                 ], body: .init(string: indexHtml))
             case plistEndpoint.path:
-                await MainActor.run { self.status = .sendingManifest }
+                await MainActor.run { self.delivery.startManifest() }
                 logger.info("sending manifest for installer id: \(self.id)")
                 return Response(status: .ok, version: req.version, headers: [
                     "Content-Type": "text/xml",
                 ], body: .init(data: installManifestData))
             case displayImageSmallEndpoint.path:
-                await MainActor.run { self.status = .sendingManifest }
                 logger.info("sending small display image for installer id: \(self.id)")
                 return Response(status: .ok, version: req.version, headers: [
                     "Content-Type": "image/png",
                 ], body: .init(data: displayImageSmallData))
             case displayImageLargeEndpoint.path:
-                await MainActor.run { self.status = .sendingManifest }
                 logger.info("sending large display image for installer id: \(self.id)")
                 return Response(status: .ok, version: req.version, headers: [
                     "Content-Type": "image/png",
                 ], body: .init(data: displayImageLargeData))
             case payloadEndpoint.path:
-                await MainActor.run { self.status = .sendingPayload }
-                logger.info("starting payload transfer for installer id: \(self.id)")
-
-                return try await req.fileio.asyncStreamFile(
-                    at: packagePath.path,
-                    chunkSize: 64 * 1024,
-                ) { result in
-                    await MainActor.run {
-                        self.status = .completed(result)
-                        if case .success = result {
-                            logger.info("payload transfer completed for installer id: \(self.id)")
-                            self.onPayloadDelivered?()
-                        } else {
-                            logger.error("payload transfer failed for installer id: \(self.id)")
-                        }
-                    }
-                }
+                return try await streamPackage(packagePath, for: req)
             default:
                 // 404
                 logger.warning("unknown request path: \(req.url.path) for installer id: \(self.id)")
@@ -103,7 +83,52 @@ class Installer: Identifiable, @unchecked Sendable {
         }
 
         try app.server.start()
+        self.onShutdown = onShutdown
         logger.info("installer init at port \(port) for sni \(Self.sni)")
+    }
+
+    private func streamPackage(_ url: URL, for request: Request) async throws -> Response {
+        do {
+            let file = try PackageDelivery.File(url)
+            // Vapor selects the response range before the body starts streaming.
+            // Keep that selection local to this request, including concurrent retries.
+            let selection = OSAllocatedUnfairLock<PackageDelivery.Response?>(initialState: nil)
+            let response = try await request.fileio.asyncStreamFile(at: url.path, chunkSize: 64 * 1024) { result in
+                guard let payload = selection.withLock({ $0 }) else { return }
+                let unchanged = (try? PackageDelivery.File(url)) == file
+                await MainActor.run {
+                    guard unchanged else {
+                        self.delivery.fail(CocoaError(.fileReadCorruptFile))
+                        return
+                    }
+                    if self.delivery.finish(payload, result: result) {
+                        self.onDelivery?()
+                        logger.info("package sent for installer id: \(self.id)")
+                    } else if case .failure = result {
+                        logger.error("payload transfer failed for installer id: \(self.id)")
+                    }
+                }
+            }
+            guard request.method == .GET, response.status == .ok || response.status == .partialContent else {
+                return response
+            }
+            let range: (Int, Int, Int)?
+            if let header = response.headers.contentRange, header.unit == .bytes,
+               case let .withinWithLimit(start, end, total) = header.range {
+                range = (start, end, total)
+            } else {
+                range = nil
+            }
+            let payload = PackageDelivery.Response(
+                file: file, status: Int(response.status.code), count: response.body.count, contentRange: range,
+            )
+            selection.withLock { $0 = payload }
+            await MainActor.run { self.delivery.startPayload() }
+            return response
+        } catch {
+            await MainActor.run { self.delivery.fail(error) }
+            throw error
+        }
     }
 
     /// avoid misleading name, default parm Installer.ca is not used
@@ -112,7 +137,6 @@ class Installer: Identifiable, @unchecked Sendable {
 
         let id: UUID = .init()
         self.id = id
-        onPayloadDelivered = nil
         archive = .init(software: .init(
             id: .random(),
             bundleID: "",
@@ -159,13 +183,21 @@ class Installer: Identifiable, @unchecked Sendable {
     }
 
     func destroy() {
-        guard !app.didShutdown else { return }
+        let first = shuttingDown.withLock { closing in
+            guard !closing else { return false }
+            closing = true
+            return true
+        }
+        guard first else { return }
         logger.info("destroying installer id: \(id)")
-        Task.detached {
-            await self.app.server.shutdown()
-            try await self.app.asyncShutdown()
-            withExtendedLifetime(self) { _ in }
-            withExtendedLifetime(self.app) { _ in }
+        // Retain the app through shutdown, without resurrecting an installer
+        // from deinit. The package remains in use until the server has stopped.
+        Task.detached { [app, onShutdown] in
+            if !app.didShutdown {
+                await app.server.shutdown()
+                try? await app.asyncShutdown()
+            }
+            await onShutdown?()
         }
     }
 }

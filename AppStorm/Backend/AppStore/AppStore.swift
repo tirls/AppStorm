@@ -11,23 +11,16 @@ import Foundation
 @Observable
 @MainActor
 class AppStore {
-    @ObservationIgnored
-    private var _accounts = Persist<[UserAccount]>(
-        key: "Accounts",
-        defaultValue: [],
-        engine: KeychainStorage(service: "io.github.tirls.AppStorm.Accounts"),
-    )
+    let sessions: AccountSessions<UserAccount>
 
-    var accounts: [UserAccount] {
-        get {
-            access(keyPath: \.accounts)
-            return _accounts.wrappedValue
-        }
-        set {
-            withMutation(keyPath: \.accounts) {
-                _accounts.wrappedValue = newValue
-            }
-        }
+    var accounts: [UserAccount] { sessions.accounts }
+
+    func login(for id: String) -> AccountLogin? {
+        sessions.login(for: id)
+    }
+
+    func isCurrent(_ login: AccountLogin) -> Bool {
+        sessions.isCurrent(login)
     }
 
     @ObservationIgnored
@@ -68,20 +61,11 @@ class AppStore {
 
     static let this = AppStore()
 
-    /// Accounts whose session Apple rejected during this run. App Storm keeps
-    /// no password to renew a session, so the UI offers to sign in again.
-    private(set) var expiredSessionIDs: Set<UserAccount.ID> = []
-
     /// True when Store requests for this account fail until the user signs in
     /// again: Apple rejected its session, or an earlier version saved the
     /// account without an ipatool session.
     func needsSignIn(_ account: UserAccount) -> Bool {
-        expiredSessionIDs.contains(account.id) || (IPATool.isAvailable && account.ipatool == nil)
-    }
-
-    func noteFailure(_ error: Error, accountID: UserAccount.ID) {
-        guard error.isExpiredSession else { return }
-        expiredSessionIDs.insert(accountID)
+        sessions.expiredSessionIDs.contains(account.id) || (IPATool.isAvailable && account.ipatool == nil)
     }
 
     static func normalizedDeviceIdentifier(_ value: String) -> String? {
@@ -97,6 +81,30 @@ class AppStore {
     }
 
     private init() {
+        var storage = Persist<[UserAccount]>(
+            key: "Accounts",
+            defaultValue: [],
+            engine: KeychainStorage(service: "io.github.tirls.AppStorm.Accounts"),
+        )
+        // Earlier versions saved each account's password for automatic
+        // re-authentication. Drop it; sessions keep working until they expire.
+        if storage.wrappedValue.contains(where: \.containsPassword) {
+            storage.wrappedValue = storage.wrappedValue.map { $0.removingPassword() }
+            logger.info("removed saved passwords from stored accounts")
+        }
+        sessions = AccountSessions(
+            accounts: storage.wrappedValue,
+            isExpired: { StoreIssue($0) == .expiredSession },
+            saveChanges: { storage.wrappedValue = $0 },
+            saveSignIn: {
+                do {
+                    try storage.setAndSave($0)
+                } catch {
+                    throw AccountStorageError()
+                }
+            },
+        )
+
         // Preserve identifiers used by existing accounts until the user edits them.
         if deviceIdentifier.isEmpty || (accounts.isEmpty && Self.normalizedDeviceIdentifier(deviceIdentifier) == nil) {
             if let systemIdentifier = (try? ApplePackage.DeviceIdentifier.system()).flatMap(Self.normalizedDeviceIdentifier) {
@@ -113,30 +121,6 @@ class AppStore {
         }
         ApplePackage.Configuration.deviceIdentifier = deviceIdentifier
         IPATool.configure(deviceIdentifier: deviceIdentifier)
-
-        // Earlier versions saved each account's password for automatic
-        // re-authentication. Drop it; sessions keep working until they expire.
-        if accounts.contains(where: \.containsPassword) {
-            accounts = accounts.map { $0.removingPassword() }
-            logger.info("removed saved passwords from stored accounts")
-        }
-    }
-
-    @discardableResult
-    func save(email: String, account: ApplePackage.Account, ipatool: IPAToolAccount? = nil) throws -> UserAccount {
-        logger.info("saving account for user")
-        let account = UserAccount(account: account, ipatool: ipatool).removingPassword()
-        let updatedAccounts = (accounts.filter { $0.account.email != email } + [account])
-            .sorted { $0.account.email < $1.account.email }
-        do {
-            try withMutation(keyPath: \.accounts) {
-                try _accounts.setAndSave(updatedAccounts)
-            }
-        } catch {
-            throw AccountStorageError()
-        }
-        expiredSessionIDs.remove(account.id)
-        return account
     }
 
     private struct AccountStorageError: LocalizedError {
@@ -147,8 +131,7 @@ class AppStore {
 
     func delete(id: UserAccount.ID) {
         logger.info("deleting account id: \(id)")
-        accounts = accounts.filter { $0.id != id }
-        expiredSessionIDs.remove(id)
+        sessions.delete(id: id)
         IPATool.forget(email: id)
     }
 
@@ -160,58 +143,40 @@ class AppStore {
         accounts.filter { ApplePackage.Configuration.countryCode(for: $0.account.store) == region }
     }
 
-    enum LicenseResult {
-        case acquired
-        case alreadyOwned
+    func licenseRequest(for account: UserAccount, package: AppPackage) -> LicenseRequest? {
+        guard let login = login(for: account.id) else { return nil }
+        return LicenseRequest(
+            login: login, target: DownloadTarget(package: package, account: account),
+            price: package.software.price
+        )
     }
 
-    /// Acquires a free app's license for the account.
-    func acquireLicense(accountID: UserAccount.ID, package: AppPackage) async throws -> LicenseResult {
-        do {
-            if IPATool.isAvailable {
-                guard let account = accounts.first(where: { $0.id == accountID }) else {
-                    throw AuthenticationError.accountNotFound
-                }
-                do {
+    @discardableResult
+    func acquireLicense(
+        _ request: LicenseRequest, package: AppPackage,
+        selection: @MainActor () -> LicenseRequest?,
+        retry: (@MainActor (LicenseRequest) async throws -> Void)? = nil
+    ) async throws -> LicenseResult {
+        try await request.confirm(
+            in: sessions, readOnly: IPATool.isAvailable, selection: selection,
+            purchase: { account, target in
+                guard !self.needsSignIn(account), DownloadTarget(package: package, account: account) == target,
+                      package.software.price == request.price else { throw CancellationError() }
+                if IPATool.isAvailable {
                     try await IPATool.purchase(account: account.requireIPAToolAccount(), package: package)
-                } catch let error as IPAToolError where error.code == "licenseAlreadyExists" {
-                    // Owning the license already is the outcome the user asked for.
-                    return .alreadyOwned
+                } else {
+                    try await ApplePackage.Purchase.purchase(account: &account.account, app: package.software)
                 }
-            } else {
-                try await withAccount(id: accountID) { userAccount in
-                    try await ApplePackage.Purchase.purchase(
-                        account: &userAccount.account,
-                        app: package.software,
-                    )
-                }
-            }
-        } catch {
-            noteFailure(error, accountID: accountID)
-            throw error
-        }
-        return .acquired
+            },
+            retry: retry
+        )
     }
 
-    nonisolated func withAccount<T>(id: String, _ body: (inout UserAccount) async throws -> T) async throws -> T {
-        guard var account = await accounts.first(where: { $0.id == id }) else {
-            throw AuthenticationError.accountNotFound
-        }
-        let result: T
-        do {
-            result = try await body(&account)
-        } catch {
-            await noteFailure(error, accountID: id)
-            throw error
-        }
-        let updatedAccount = account
-        // Re-resolve by id: the accounts array may have been mutated (added,
-        // removed, re-sorted) during the await, so the original index is stale.
-        await MainActor.run {
-            if let idx = accounts.firstIndex(where: { $0.id == id }) {
-                accounts[idx] = updatedAccount
-            }
-        }
-        return result
+    func withAccount<T, U>(
+        login: AccountLogin,
+        _ request: @MainActor (inout UserAccount) async throws -> T,
+        commit: @MainActor (UserAccount, T) throws -> U
+    ) async throws -> U {
+        try await sessions.withAccount(login: login, readOnly: IPATool.isAvailable, request, commit: commit)
     }
 }

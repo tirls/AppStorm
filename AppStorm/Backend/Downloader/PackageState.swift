@@ -11,6 +11,7 @@ struct PackageState: Codable, Hashable, Equatable {
     enum Status: String, Codable, Equatable, Hashable {
         case pending
         case downloading
+        case finalizing
         case paused
         case completed
         case failed
@@ -34,12 +35,13 @@ struct PackageState: Codable, Hashable, Equatable {
 
 extension PackageState {
     mutating func start() {
+        guard status != .finalizing else { return }
         status = .pending
         error = nil
     }
 
     mutating func resetIfNotCompleted() {
-        guard [.pending, .downloading].contains(status) else { return }
+        guard [.pending, .downloading, .finalizing].contains(status) else { return }
         status = .paused
     }
 

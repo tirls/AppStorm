@@ -52,26 +52,45 @@ enum StoreDownloadProtocol {
     struct CatalogVersion {
         let bundleID: String?
         let externalVersionID: String
+        let display: String?
     }
 
     static func catalogVersion(_ data: Data, appID: Int64) throws -> CatalogVersion {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let results = root["results"] as? [String: Any],
               let item = results[String(appID)] as? [String: Any],
-              let offers = item["offers"] as? [[String: Any]]
+              let candidate = catalogVersion(in: item, requiringDisplay: false)
         else { throw StoreDownloadError.catalogUnavailable }
-        for offer in offers {
+        return candidate
+    }
+
+    // JSON booleans also bridge to NSNumber. They must not become version 0 or 1.
+    private static func versionField(_ value: Any?) -> String {
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return "" }
+        return StoreProtocol.string(value)
+    }
+
+    /// Download fallback needs only an ID. The update list must also be
+    /// able to display that same offer, so it may need to keep looking.
+    static func catalogVersion(in item: [String: Any], requiringDisplay: Bool) -> CatalogVersion? {
+        guard let offers = item["offers"] as? [Any] else { return nil }
+        for case let offer as [String: Any] in offers {
             let version = offer["version"] as? [String: Any]
-            var identifier = StoreProtocol.string(version?["externalId"])
+            let display = versionField(version?["display"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if requiringDisplay && display.isEmpty { continue }
+            var identifier = versionField(version?["externalId"])
             if identifier.isEmpty, let parameters = offer["buyParams"] as? String {
                 let components = URLComponents(string: "?" + parameters)
                 identifier = components?.queryItems?.first { $0.name == "appExtVrsId" }?.value ?? ""
             }
-            if !identifier.isEmpty, identifier.allSatisfy({ $0.isASCII && $0.isNumber }) {
-                return CatalogVersion(bundleID: item["bundleId"] as? String, externalVersionID: identifier)
-            }
+            guard !identifier.isEmpty, identifier.allSatisfy({ $0.isASCII && $0.isNumber }) else { continue }
+            return CatalogVersion(
+                bundleID: item["bundleId"] as? String,
+                externalVersionID: identifier,
+                display: display.isEmpty ? nil : display
+            )
         }
-        throw StoreDownloadError.catalogUnavailable
+        return nil
     }
 
     enum Endpoint: String {

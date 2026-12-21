@@ -39,7 +39,7 @@ extension Downloads {
             [.resume, .delete]
         case .failed:
             [.restart, .delete]
-        case .completed:
+        case .finalizing, .completed:
             [.delete]
         }
     }
@@ -59,19 +59,56 @@ extension Downloads {
 }
 
 extension Downloads {
-    func startDownload(for package: AppStore.AppPackage, accountID: String) async throws {
-        try await AppStore.this.withAccount(id: accountID) { account in
-            let downloadOutput = if IPATool.isAvailable {
+    /// Resolve only once for equivalent callers. Each caller retains its
+    /// own cancellation and account-selection checks until the commit.
+    @discardableResult
+    func startDownload(
+        for package: AppStore.AppPackage, login: AccountLogin, region: String,
+        fromHistory: Bool = false, stillSelected: @escaping @MainActor () -> Bool = { true }
+    ) async throws -> PackageManifest {
+        let store = AppStore.this
+        try Task.checkCancellation()
+        guard store.isCurrent(login), stillSelected() else { throw CancellationError() }
+        guard let account = store.eligibleAccounts(for: region).first(where: { $0.id == login.accountID }) else {
+            throw AppStore.AuthenticationError.accountNotFound
+        }
+
+        @MainActor func existingRequest(protect: Bool) throws -> PackageManifest? {
+            guard let existing = downloadRequest(for: package, account: account) else { return nil }
+            if protect {
+                existing.retainForHistory()
+                try persistNow()
+            }
+            return existing
+        }
+
+        if let existing = try existingRequest(protect: fromHistory) { return existing }
+        guard !store.needsSignIn(account) else { throw IPAToolError.passwordTokenExpired }
+        let target = DownloadTarget(package: package, account: account)
+        return try await resolutions.resolve(
+            target, login: login, name: package.software.name, fromHistory: fromHistory,
+            stillSelected: { store.isCurrent(login) && stillSelected() }
+        ) {
+            try await self.resolveDownload(package, login: login)
+        } commit: { output, protect in
+            guard !store.needsSignIn(account) else { throw IPAToolError.passwordTokenExpired }
+            if let existing = try existingRequest(protect: protect) { return existing }
+            let request = try PackageManifest(
+                account: account, package: package, downloadOutput: output, fromHistory: protect
+            )
+            try self.add(request: request)
+            self.resume(request: request)
+            return request
+        }
+    }
+
+    func resolveDownload(_ package: AppStore.AppPackage, login: AccountLogin) async throws -> ApplePackage.DownloadOutput {
+        try await AppStore.this.withAccount(login: login) { account in
+            if IPATool.isAvailable {
                 try await IPATool.resolveDownload(account: account.requireIPAToolAccount(), package: package)
             } else {
                 try await StoreDownloadService.download(account: &account.account, package: package)
             }
-            let request = try Downloads.this.add(request: .init(
-                account: account,
-                package: package,
-                downloadOutput: downloadOutput,
-            ))
-            Downloads.this.resume(request: request)
-        }
+        } commit: { _, output in output }
     }
 }

@@ -10,11 +10,11 @@ import ButtonKit
 import SwiftUI
 
 struct AddDownloadView: View {
+    @State private var selectedDownload: PackageManifest?
     @State private var bundleID: String = ""
     @State private var searchType: EntityType = .iPhone
     @State private var selection: AppStore.UserAccount.ID = .init()
     @State private var hint = ""
-    @State private var hintIsError = false
 
     @FocusState private var searchKeyFocused
 
@@ -71,18 +71,32 @@ struct AddDownloadView: View {
 
             Section {
                 AsyncButton {
-                    guard let account else { return }
+                    guard let account, let login = avm.login(for: account.id),
+                          let region = ApplePackage.Configuration.countryCode(for: account.account.store) else { return }
+                    let platform = searchType
+                    let requestedID = bundleID
+                    @MainActor func stillSelected() -> Bool {
+                        avm.isCurrent(login) && selection == login.accountID
+                            && searchType == platform && bundleID == requestedID
+                    }
                     searchKeyFocused = false
+                    hint = ""
                     do {
-                        guard let countryCode = ApplePackage.Configuration.countryCode(for: account.account.store) else { return }
-                        let software = try await ApplePackage.Lookup.lookup(bundleID: bundleID, countryCode: countryCode)
-                        let appPackage = AppStore.AppPackage(software: software)
-                        try await dvm.startDownload(for: appPackage, accountID: account.id)
-                        hint = String(localized: "Download Requested")
-                        hintIsError = false
+                        let software = try await ApplePackage.Lookup.lookup(
+                            bundleID: requestedID, countryCode: region, entityType: platform
+                        )
+                        guard stillSelected() else { return }
+                        let package = AppStore.AppPackage(software: software, entityType: platform)
+                        let request = try await dvm.startDownload(
+                            for: package, login: login, region: region, stillSelected: stillSelected
+                        )
+                        guard stillSelected() else { return }
+                        selectedDownload = request
+                    } catch is CancellationError {
+                        return
                     } catch {
+                        guard stillSelected() else { return }
                         hint = error.localizedDescription
-                        hintIsError = true
                         throw error
                     }
                 } label: {
@@ -96,11 +110,12 @@ struct AddDownloadView: View {
                     Text("The package can be installed later from the Downloads page.")
                 } else {
                     Text(hint)
-                        .foregroundStyle(hintIsError ? .red : .secondary)
+                        .foregroundStyle(.red)
                 }
             }
         }
         .formStyle(.grouped)
         .navigationTitle("Direct Download")
+        .navigationDestination(item: $selectedDownload) { PackageView(pkg: $0) }
     }
 }

@@ -10,28 +10,29 @@ import SwiftUI
 
 struct ProductHistoryView: View {
     @State var vm: AppPackageArchive
-    @State private var showErrorAlert = false
+    @State private var selectedDownload: PackageManifest?
+    @State private var downloadTask: Task<Void, Never>?
     @Environment(\.dismiss) var dismiss
 
+    private var login: AccountLogin? {
+        vm.accountIdentifier.flatMap { AppStore.this.login(for: $0) }
+    }
+
     var body: some View {
+        let history = vm.history
         Form {
             if let account = AppStore.this.accounts.first(where: { $0.id == vm.accountIdentifier }),
                AppStore.this.needsSignIn(account)
             {
                 SignInAgainSection(account: account)
             }
-            ForEach(vm.versionIdentifiers, id: \.self) { key in
-                if let aid = vm.accountIdentifier, let pkg = vm.package(for: key) {
+            ForEach(history.identifiers, id: \.self) { key in
+                if let pkg = vm.package(for: key) {
                     Menu {
                         Button("Download \(pkg.software.version)") {
-                            Task {
-                                do {
-                                    try await Downloads.this.startDownload(for: pkg, accountID: aid)
-                                } catch {
-                                    vm.error = error.localizedDescription
-                                }
-                            }
+                            download(pkg)
                         }
+                        .disabled(login == nil || downloadTask != nil)
                     } label: {
                         HStack {
                             Text(pkg.software.version)
@@ -42,88 +43,105 @@ struct ProductHistoryView: View {
                     }
                 } else {
                     Button {
-                        vm.populateVersionItem(for: key)
+                        history.load(.version(key))
                     } label: {
                         HStack {
                             Text(key).foregroundStyle(.secondary)
                             Spacer()
+                            if history.retryable.contains(key) {
+                                Label("Retry", systemImage: "arrow.clockwise")
+                            }
                         }
                         .contentShape(Rectangle())
                     }
+                    .disabled(login == nil || history.loading)
                 }
             }
         }
         .formStyle(.grouped)
         .overlay {
-            ZStack {
-                Rectangle()
-                    .foregroundStyle(.clear)
-                    .background(.ultraThinMaterial)
+            if history.loading && history.identifiers.isEmpty {
                 ProgressView()
                     .progressViewStyle(.circular)
                     .smallControlSizeOnMac()
             }
-            .opacity(vm.loading ? 1 : 0)
-            .animation(.default, value: vm.loading)
-            .ignoresSafeArea(edges: [.vertical])
         }
-        .animation(.default, value: vm.versionIdentifiers)
-        .animation(.default, value: vm.versionItems)
-        .animation(.default, value: vm.loading)
+        .animation(.default, value: history.identifiers)
+        .animation(.default, value: history.items)
         .navigationTitle("Version History")
+        .navigationDestination(item: $selectedDownload) { PackageView(pkg: $0) }
         .toolbar {
             ToolbarItem(placement: toolbarPlacement) {
                 Menu {
                     Button {
-                        vm.populateNextVersionItems()
+                        history.load(.next)
                     } label: {
                         Label("Load More", systemImage: "arrow.down.circle")
                     }
-                    .disabled(vm.isVersionItemsFullyLoaded)
+                    .disabled(history.isComplete)
                     Divider()
-                    Button(role: .destructive) {
-                        vm.clearVersionItems()
-                        vm.populateVersionIdentifiers {
-                            await MainActor.run { vm.populateNextVersionItems() }
-                        }
+                    Button {
+                        history.load(.refresh)
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise.circle")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .disabled(vm.loading) // just make sure
-                .opacity(vm.loading ? 0 : 1)
-                .overlay { // using overlay to maintain same size while loading
-                    if vm.loading {
+                .disabled(login == nil || history.loading)
+                .opacity(history.loading ? 0 : 1)
+                .overlay {
+                    if history.loading {
                         ProgressView()
                             .progressViewStyle(.circular)
-                        #if os(macOS)
-                            .controlSize(.small)
-                        #endif
+                            .smallControlSizeOnMac()
                     }
                 }
             }
         }
-        .alert("Oops", isPresented: $showErrorAlert) {
+        .alert("Oops", isPresented: Binding(
+            get: { history.error != nil },
+            set: { if !$0 { history.error = nil } }
+        ), presenting: history.error) { error in
             Button("OK") {
-                vm.error = nil
-                if vm.shouldDismiss {
+                if StoreIssue(error) == .licenseRequired && history.identifiers.isEmpty {
                     dismiss()
                 }
             }
-        } message: {
-            Text(vm.error ?? String(localized: "Unknown Error"))
+        } message: { error in
+            Text(StoreIssue(error).message(price: vm.price))
         }
-        .onChange(of: vm.error) { _, newValue in
-            showErrorAlert = newValue != nil
+        .onAppear { history.load(.open) }
+        .onChange(of: login) {
+            cancelRequests()
+            history.load(.open)
         }
-        .onAppear {
-            guard vm.versionItems.isEmpty else { return }
-            vm.populateVersionIdentifiers {
-                await MainActor.run { vm.populateNextVersionItems() }
+        .onDisappear { cancelRequests() }
+    }
+
+    private func download(_ package: AppStore.AppPackage) {
+        guard let login, downloadTask == nil else { return }
+        downloadTask = Task {
+            defer { if !Task.isCancelled { downloadTask = nil } }
+            do {
+                let request = try await Downloads.this.startDownload(
+                    for: package, login: login, region: vm.region, fromHistory: true
+                )
+                guard !Task.isCancelled, AppStore.this.isCurrent(login) else { return }
+                selectedDownload = request
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, AppStore.this.isCurrent(login) else { return }
+                vm.history.error = error
             }
         }
+    }
+
+    private func cancelRequests() {
+        vm.history.cancel()
+        downloadTask?.cancel()
+        downloadTask = nil
     }
 
     private var toolbarPlacement: ToolbarItemPlacement {

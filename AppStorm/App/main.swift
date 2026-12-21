@@ -6,7 +6,6 @@
 //
 
 import ApplePackage
-import Digger
 import Logging
 import SwiftUI
 
@@ -69,9 +68,6 @@ Task.detached(priority: .background) {
     }
     _ = ProcessInfo.processInfo.hostName
 }
-
-DiggerManager.shared.maxConcurrentTasksCount = 3
-DiggerManager.shared.startDownloadImmediately = true
 
 #if os(iOS)
     Task.detached {

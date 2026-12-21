@@ -37,10 +37,10 @@ class FileStorage: PersistProvider {
         try? Data(contentsOf: pathForKey(key))
     }
 
-    func set(_ data: Data?, forKey key: String) {
+    func set(_ data: Data?, forKey key: String) throws {
         // Atomic write so a crash mid-write cannot truncate persisted state
         // (download manifests, settings) into an undecodable blob.
-        try? data?.write(to: pathForKey(key), options: .atomic)
+        try data?.write(to: pathForKey(key), options: .atomic)
     }
 }
 
@@ -155,7 +155,7 @@ struct Persist<Value: Codable> {
         subject.send(subject.value)
     }
 
-    /// Account creation must reach persistent storage before reporting success.
+    /// Publish only once the storage provider has accepted the write.
     func setAndSave(_ value: Value) throws {
         if let loadError {
             throw loadError

@@ -7,19 +7,27 @@
     import ButtonKit
     import SwiftUI
 
-    /// Installs a downloaded package over the air, then records it in the
-    /// update list once the device has fetched the whole package.
+    /// Starts an OTA transfer. Only the user can confirm installation.
     struct InstallButton: View {
         let manifest: PackageManifest
         var title: LocalizedStringKey = "Install"
 
         @State private var installer: Installer?
+        @State private var tracker = UpdateTracker.this
 
         var body: some View {
             AsyncButton {
-                let manifest = manifest
-                installer = try await Installer(archive: manifest.package, path: manifest.targetLocation) {
-                    UpdateTracker.this.record(manifest)
+                guard let attempt = tracker.beginInstallation(manifest) else { return }
+                let token = Downloads.this.beginUse(manifest)
+                do {
+                    installer = try await Installer(
+                        archive: manifest.downloadedPackage, path: manifest.targetLocation,
+                        onDelivery: { UpdateTracker.this.delivered(attempt) },
+                        onShutdown: { Downloads.this.endUse(token) }
+                    )
+                } catch {
+                    Downloads.this.endUse(token)
+                    throw error
                 }
             } label: {
                 Text(title)
