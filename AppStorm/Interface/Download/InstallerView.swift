@@ -16,18 +16,11 @@
             switch installer.status {
             case .ready:
                 "app.gift"
-            case .sendingManifest:
+            case .sendingManifest, .sendingPayload:
                 "paperplane.fill"
-            case .sendingPayload:
-                "paperplane.fill"
-            case let .completed(result):
-                switch result {
-                case .success:
-                    "app.badge.checkmark"
-                case .failure:
-                    "exclamationmark.triangle.fill"
-                }
-            case .broken:
+            case .sent:
+                "checkmark.circle"
+            case .failed:
                 "exclamationmark.triangle.fill"
             }
         }
@@ -36,16 +29,9 @@
             switch installer.status {
             case .ready: String(localized: "Ready To Install")
             case .sendingManifest: String(localized: "Sending Manifest...")
-            case .sendingPayload: String(localized: "Sending Payload...")
-            case let .completed(result):
-                switch result {
-                case .success:
-                    String(localized: "Install Completed")
-                case let .failure(failure):
-                    failure.localizedDescription
-                }
-            case let .broken(error):
-                error.localizedDescription
+            case .sendingPayload: String(localized: "Sending Package...")
+            case .sent: String(localized: "Sent, awaiting confirmation")
+            case let .failed(error): error.localizedDescription
             }
         }
 
@@ -76,7 +62,16 @@
                     }
                 }
                 VStack {
-                    Text("Keep App Storm open until the installation finishes. If it fails while a proxy app is running, let \(LocalCertificateAuthority.hostname) connect directly.")
+                    if case .sent = installer.status {
+                        if UpdateTracker.this.saveFailed {
+                            Text("Couldn’t save tracking changes. Your downloads are unchanged. Try again.")
+                                .foregroundStyle(.red)
+                        } else {
+                            Text("Check the app on your device, then confirm installation in Downloads → Tracked Apps.")
+                        }
+                    } else {
+                        Text("Keep App Storm open until the package is sent. If the transfer fails while a proxy app is running, let \(LocalCertificateAuthority.hostname) connect directly.")
+                    }
                 }
                 .font(.system(.footnote, design: .rounded))
                 .foregroundStyle(.secondary)

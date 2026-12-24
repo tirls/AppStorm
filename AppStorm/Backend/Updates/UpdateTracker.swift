@@ -9,74 +9,32 @@
 import ApplePackage
 import Foundation
 
-struct TrackedApp: Codable, Identifiable, Hashable {
-    var id: String {
-        bundleID
-    }
-
-    /// A device holds one copy of a bundle ID, so it is the list's key: a
-    /// later install from another region or account replaces the entry.
-    var bundleID: String
-    /// Catalog details of the installed download, reused to request updates.
-    var software: ApplePackage.Software
-    var entityType: EntityType?
-    var region: String
-    /// The account that downloaded the installed copy. Only the email is kept,
-    /// as in download records.
-    var accountEmail: String
-    var installedVersion: String
-    var installedExternalVersionID: String?
-    var installedAt: Date
-
-    // Optional so that entries written before a field existed still decode.
-
-    /// The newest release in `region`, from the last check.
-    var latest: StoreCatalogLookup.Release?
-    var checkedAt: Date?
-    /// The last check found no such app for sale in `region`.
-    var isUnavailable: Bool?
-    /// A release the user chose to skip; newer releases show again.
-    var ignoredExternalVersionID: String?
-
-    var hasUpdate: Bool {
-        guard let latest, latest.externalVersionID != ignoredExternalVersionID else { return false }
-        return VersionOrder.isNewer(
-            version: latest.version, externalVersionID: latest.externalVersionID,
-            than: installedVersion, otherExternalVersionID: installedExternalVersionID,
-        )
-    }
-
-    var isIgnoringLatest: Bool {
-        guard let latest, let ignoredExternalVersionID else { return false }
-        return latest.externalVersionID == ignoredExternalVersionID
-    }
-}
+typealias TrackingHistory = InstallationHistory<ApplePackage.Software, EntityType>
+typealias TrackedApp = TrackingHistory.App
+typealias InstallationAttempt = TrackingHistory.Attempt
 
 @Observable
 @MainActor
 final class UpdateTracker {
     static let this = UpdateTracker()
 
-    @ObservationIgnored
-    private var _apps = Persist<[TrackedApp]>(key: "UpdateTracking", defaultValue: [])
+    private var history: TrackingHistory?
+    var saveFailed = false
 
-    var apps: [TrackedApp] {
-        get {
-            access(keyPath: \.apps)
-            return _apps.wrappedValue
-        }
-        set {
-            withMutation(keyPath: \.apps) {
-                _apps.wrappedValue = newValue
-            }
-        }
+    var apps: [TrackedApp] { history?.apps ?? [] }
+    var pending: [InstallationAttempt] { history?.pending ?? [] }
+
+    var trackedCount: Int {
+        Set(apps.map(\.bundleID) + pending.map(\.target.bundleID)).count
+    }
+
+    func isPendingInstallation(_ id: UUID) -> Bool {
+        history == nil || pending.contains { $0.manifestID == id }
     }
 
     @ObservationIgnored
     private var _removesOlderDownloads = Persist<Bool>(key: "UpdateRemovesOlderDownloads", defaultValue: false)
 
-    /// After an update is installed, delete downloads of older versions of
-    /// that app. Off by default so a working older copy is never lost.
     var removesOlderDownloads: Bool {
         get {
             access(keyPath: \.removesOlderDownloads)
@@ -84,24 +42,60 @@ final class UpdateTracker {
         }
         set {
             withMutation(keyPath: \.removesOlderDownloads) {
-                _removesOlderDownloads.wrappedValue = newValue
+                do {
+                    try _removesOlderDownloads.setAndSave(newValue)
+                } catch {
+                    saveFailed = true
+                }
             }
         }
     }
 
-    private(set) var isChecking = false
-    private(set) var lastCheck: Date?
-    private(set) var checkError: String?
-    /// Why the last attempt to update an app failed, by bundle ID.
-    private(set) var updateErrors: [String: String] = [:]
-    /// Free apps whose update needs the account to acquire a license first.
-    private(set) var licenseNeeded: Set<String> = []
+    private let catalog = UpdateCatalog()
+    private var checksInFlight = 0
+    private var checkedOnLaunch = false
 
-    /// Checks on launch, and again on returning to the foreground once this
-    /// much time has passed.
-    private let foregroundCheckInterval: TimeInterval = 60 * 60
+    var isChecking: Bool { checksInFlight > 0 }
+    var lastAttempt: Date? { apps.compactMap { $0.failedAt ?? $0.checkedAt }.max() }
+    var hasCheckFailures: Bool { apps.contains { $0.failedAt != nil } }
+    var allUpToDate: Bool {
+        pending.isEmpty && !apps.isEmpty && apps.allSatisfy {
+            $0.latest != nil && $0.checkedAt != nil && $0.failedAt == nil && !$0.isIgnoringLatest && !$0.hasUpdate
+        }
+    }
 
-    private init() {}
+    struct UpdateAttempt: Equatable {
+        let id = UUID()
+        let request: LicenseRequest
+        var issue: StoreIssue?
+    }
+
+    private var attempts: [String: UpdateAttempt] = [:]
+    private var selectedLogins: [String: AccountLogin] = [:]
+
+    private init() {
+        do {
+            history = try TrackingHistory(file: FileStorage().pathForKey("UpdateTracking"))
+        } catch {
+            saveFailed = true
+            logger.error("Could not load update tracking. Preserving the existing file.")
+        }
+    }
+
+    @discardableResult
+    private func change(_ action: (inout TrackingHistory) throws -> Void) -> Bool {
+        do {
+            guard var next = history else { throw CocoaError(.fileReadUnknown) }
+            try action(&next)
+            history = next
+            saveFailed = false
+            return true
+        } catch {
+            saveFailed = true
+            logger.error("Unable to save update tracking")
+            return false
+        }
+    }
 
     var sortedApps: [TrackedApp] {
         apps.sorted { $0.software.name.localizedStandardCompare($1.software.name) == .orderedAscending }
@@ -117,51 +111,76 @@ final class UpdateTracker {
 
     // MARK: - The list
 
-    /// Records that `manifest` was installed on this device.
-    func record(_ manifest: PackageManifest) {
-        guard let region = manifest.region else {
-            logger.warning("update tracking: no region for \(manifest.package.software.bundleID)")
-            return
-        }
-        let bundleID = manifest.package.software.bundleID
-        var entry = TrackedApp(
-            bundleID: bundleID,
-            software: manifest.package.software,
-            entityType: manifest.package.entityType,
-            region: region,
-            accountEmail: manifest.account.account.email,
-            installedVersion: manifest.downloadedVersion,
-            installedExternalVersionID: manifest.externalVersionID,
-            installedAt: .init(),
+    private func attempt(for manifest: PackageManifest) -> InstallationAttempt {
+        // An old conflicting manifest can still be installed by UUID. Do not
+        // trust its requested build as evidence of the version delivered.
+        let target = manifest.downloadTarget ?? DownloadTarget(package: manifest.downloadedPackage, account: manifest.account)
+        return InstallationAttempt(
+            manifestID: manifest.id, software: manifest.downloadedPackage.software,
+            target: target, sourcePlatform: manifest.package.entityType
         )
-        if let existing = tracked(bundleID: bundleID), existing.region == region {
-            entry.latest = existing.latest
-            entry.checkedAt = existing.checkedAt
-            entry.isUnavailable = existing.isUnavailable
-            entry.ignoredExternalVersionID = existing.ignoredExternalVersionID
+    }
+
+    func beginInstallation(_ manifest: PackageManifest) -> InstallationAttempt? {
+        let attempt = attempt(for: manifest)
+        guard change({ try $0.begin(attempt) }) else { return nil }
+        return attempt
+    }
+
+    func delivered(_ attempt: InstallationAttempt) {
+        change { try $0.delivered(attempt) }
+    }
+
+    func failed(_ attempt: InstallationAttempt) {
+        change { try $0.failed(attempt) }
+    }
+
+    func confirm(_ attempt: InstallationAttempt) {
+        var result: TrackingHistory.Confirmation?
+        guard change({ result = try $0.confirm(attempt, cleanupEnabled: removesOlderDownloads) }),
+              let result else { return }
+        recorded(result.app)
+        if let upgrade = result.cleanup {
+            Downloads.this.removeOlderDownloads(after: upgrade.target, keeping: upgrade.manifestID)
         }
-        apps = apps.filter { $0.bundleID != bundleID } + [entry]
-        updateErrors[bundleID] = nil
-        licenseNeeded.remove(bundleID)
+    }
+
+    /// A manual correction establishes a baseline without authorizing deletion.
+    func record(_ manifest: PackageManifest) {
+        let attempt = attempt(for: manifest)
+        var app: TrackedApp?
+        guard change({ app = try $0.markInstalled(attempt) }), let app else { return }
+        recorded(app)
+    }
+
+    private func recorded(_ entry: TrackedApp) {
+        let bundleID = entry.bundleID
+        catalog.invalidate(bundleID: bundleID)
+        attempts[bundleID] = nil
+        selectedLogins[bundleID] = nil
         logger.info("update tracking: recorded \(bundleID) \(entry.installedVersion)")
 
-        if removesOlderDownloads {
-            Downloads.this.removeOlderDownloads(than: manifest)
-        }
-        if entry.latest == nil {
-            Task { await check([entry]) }
+        if entry.catalogEntry.needsCheck(at: Date()) {
+            Task { [entry] in
+                guard tracked(bundleID: bundleID)?.installedAt == entry.installedAt else { return }
+                await check([entry])
+            }
         }
     }
 
     func stopTracking(bundleID: String) {
+        guard change({ try $0.stopTracking(bundleID: bundleID) }) else { return }
+        catalog.invalidate(bundleID: bundleID)
         logger.info("update tracking: removed \(bundleID)")
-        apps = apps.filter { $0.bundleID != bundleID }
-        updateErrors[bundleID] = nil
-        licenseNeeded.remove(bundleID)
+        attempts[bundleID] = nil
+        selectedLogins[bundleID] = nil
     }
 
     func ignoreLatest(of app: TrackedApp) {
-        modify(app.bundleID) { $0.ignoredExternalVersionID = $0.latest?.externalVersionID }
+        modify(app.bundleID) { current in
+            guard current.catalogTarget == app.catalogTarget, current.latest == app.latest else { return }
+            current.ignoredExternalVersionID = app.latest?.externalVersionID
+        }
     }
 
     func stopIgnoring(_ app: TrackedApp) {
@@ -172,65 +191,49 @@ final class UpdateTracker {
         guard let index = apps.firstIndex(where: { $0.bundleID == bundleID }) else { return }
         var app = apps[index]
         body(&app)
-        apps[index] = app
+        if change({ try $0.updateCatalog([app]) }) { attempts[bundleID] = nil }
     }
 
     // MARK: - Checking
 
-    /// Called whenever the app becomes active.
+    /// Refresh everything at launch. A failed batch does not put those apps
+    /// on the one-hour cooldown for successful results.
     func checkIfNeeded() {
         guard !isChecking, !apps.isEmpty else { return }
-        if let lastCheck, Date().timeIntervalSince(lastCheck) < foregroundCheckInterval {
-            return
+        Task {
+            guard !isChecking else { return }
+            let now = Date()
+            let targets = checkedOnLaunch ? apps.filter { $0.catalogEntry.needsCheck(at: now) } : apps
+            checkedOnLaunch = true
+            await check(targets)
         }
-        Task { await checkForUpdates() }
     }
 
     func checkForUpdates() async {
-        guard !isChecking else { return }
-        isChecking = true
-        defer { isChecking = false }
-        checkError = await check(apps)
-        lastCheck = .init()
+        await check(apps)
     }
 
-    /// Looks up `targets` with one request per region and platform. Returns
-    /// a description of the last failure, if any.
-    @discardableResult
-    private func check(_ targets: [TrackedApp]) async -> String? {
-        struct Group: Hashable {
-            var region: String
-            var platform: EntityType
-        }
-        let groups = Dictionary(grouping: targets) { Group(region: $0.region, platform: $0.entityType ?? .iPhone) }
-        var failure: String?
-        for (group, members) in groups {
-            do {
-                let releases = try await StoreCatalogLookup.lookup(
-                    appIDs: members.map(\.software.id),
-                    region: group.region,
-                    platform: group.platform,
-                )
-                let checked = Set(members.map(\.bundleID))
-                let now = Date()
-                // Re-read the list: it may have changed during the request.
-                apps = apps.map { app in
-                    guard checked.contains(app.bundleID), app.region == group.region else { return app }
-                    var app = app
-                    let release = releases[app.software.id]
-                    app.latest = release
-                    app.isUnavailable = release == nil
-                    app.checkedAt = now
-                    return app
+    private func check(_ targets: [TrackedApp]) async {
+        guard !targets.isEmpty else { return }
+        checksInFlight += 1
+        defer { checksInFlight -= 1 }
+        await catalog.check(targets.map(\.catalogEntry), fetch: StoreCatalogLookup.fetch) { batch in
+            let updates = Dictionary(uniqueKeysWithValues: batch.map { ($0.target, $0) })
+            // Read the list again after each request. Preserve user decisions
+            // made while it was running, including ignores and removals.
+            let refreshed = apps.compactMap { app -> TrackedApp? in
+                guard let result = updates[app.catalogTarget] else { return nil }
+                if app.latest?.externalVersionID != result.latest?.externalVersionID || app.latest?.version != result.latest?.version {
+                    attempts[app.bundleID] = nil
                 }
-            } catch {
-                logger.warning("update check failed for region \(group.region): \(StoreDiagnostics.errorSummary(error))")
-                failure = error.localizedDescription
+                var current = app
+                current.apply(result)
+                return current
             }
+            if !refreshed.isEmpty { change { try $0.updateCatalog(refreshed) } }
+            let failures = batch.count(where: { $0.failedAt != nil })
+            if failures > 0 { logger.warning("update check failed for \(failures) apps in batch") }
         }
-        let updates = apps.count(where: \.hasUpdate)
-        logger.info("update check: \(targets.count) apps checked, \(updates) updates available")
-        return failure
     }
 
     // MARK: - Updating
@@ -248,8 +251,8 @@ final class UpdateTracker {
 
     /// The request for the latest release, once one was made.
     func updateDownload(for app: TrackedApp) -> PackageManifest? {
-        guard let package = updatePackage(for: app) else { return nil }
-        return Downloads.this.downloadRequest(forArchive: package)
+        guard let account = account(for: app), let package = updatePackage(for: app) else { return nil }
+        return Downloads.this.downloadRequest(for: package, account: account)
     }
 
     /// The latest release, pinned to its version identifier so the download
@@ -267,51 +270,83 @@ final class UpdateTracker {
         return package
     }
 
-    /// The account that installed the app, else another for the same region.
-    private func account(for app: TrackedApp) throws -> AppStore.UserAccount {
-        let store = AppStore.this
-        if let account = store.accounts.first(where: { $0.id == app.accountEmail }) {
-            return account
-        }
-        if let account = store.eligibleAccounts(for: app.region).first {
-            return account
-        }
-        throw UpdateError.noAccount(app.region)
+    /// Never silently substitute a different account, including when the
+    /// original email still exists but belongs to another storefront.
+    func account(for app: TrackedApp) -> AppStore.UserAccount? {
+        let eligible = AppStore.this.eligibleAccounts(for: app.region)
+        let email = selectedLogins[app.bundleID]?.accountID ?? app.accountEmail
+        return eligible.first { $0.id == email }
     }
 
-    func startUpdate(_ app: TrackedApp) async throws {
-        guard let package = updatePackage(for: app), updateDownload(for: app) == nil else { return }
-        updateErrors[app.bundleID] = nil
-        licenseNeeded.remove(app.bundleID)
+    func selectAccount(_ id: String, for app: TrackedApp) {
+        guard let login = AppStore.this.login(for: id) else { return }
+        selectedLogins[app.bundleID] = login
+        attempts[app.bundleID] = nil
+    }
+
+    private func request(for app: TrackedApp) -> LicenseRequest? {
+        guard app.hasUpdate, let account = account(for: app), let package = updatePackage(for: app) else { return nil }
+        return AppStore.this.licenseRequest(for: account, package: package)
+    }
+
+    func attempt(for app: TrackedApp) -> UpdateAttempt? {
+        guard let attempt = attempts[app.bundleID], attempt.request == request(for: app) else { return nil }
+        return attempt
+    }
+
+    func startUpdate(_ app: TrackedApp, confirming prompt: UpdateAttempt? = nil) async throws {
+        let bundleID = app.bundleID
+        guard canStartUpdate(app), let package = updatePackage(for: app),
+              let request = request(for: app), let current = tracked(bundleID: bundleID),
+              self.request(for: current) == request else { return }
+        if let prompt {
+            guard prompt == attempt(for: app), prompt.issue?.canAcquireLicense(price: request.price) == true else { return }
+        }
+
+        let attempt = UpdateAttempt(request: request)
+        attempts[bundleID] = attempt
+        // Re-read the row after each suspension. A replacement attempt invalidates
+        // even a prompt for a build the user subsequently selected again.
+        let selection: @MainActor () -> LicenseRequest? = { [weak self] in
+            guard let self, self.attempts[bundleID]?.id == attempt.id,
+                  let current = self.tracked(bundleID: bundleID) else { return nil }
+            return self.request(for: current)
+        }
+        let download: @MainActor (LicenseRequest) async throws -> Void = { target in
+            try await Downloads.this.startDownload(
+                for: package, login: target.login, region: target.target.region,
+                stillSelected: { selection() == target }
+            )
+        }
+
         do {
-            let account = try account(for: app)
-            logger.info("update tracking: downloading \(app.bundleID) \(package.software.version)")
-            try await Downloads.this.startDownload(for: package, accountID: account.id)
-        } catch {
-            if error.isLicenseRequired, (app.software.price ?? 0) == 0 {
-                licenseNeeded.insert(app.bundleID)
+            if prompt != nil {
+                try await AppStore.this.acquireLicense(request, package: package, selection: selection, retry: download)
+            } else {
+                try await download(request)
             }
-            updateErrors[app.bundleID] = error.localizedDescription
-            throw error
-        }
-    }
-
-    func acquireLicenseAndUpdate(_ app: TrackedApp) async throws {
-        guard let package = updatePackage(for: app) else { return }
-        do {
-            let account = try account(for: app)
-            _ = try await AppStore.this.acquireLicense(accountID: account.id, package: package)
+            if attempts[bundleID]?.id == attempt.id { attempts[bundleID] = nil }
         } catch {
-            updateErrors[app.bundleID] = error.localizedDescription
+            guard attempts[bundleID]?.id == attempt.id else { return }
+            guard selection() == request, !(error is CancellationError) else {
+                attempts[bundleID] = nil
+                return
+            }
+            attempts[bundleID]?.issue = StoreIssue(error)
             throw error
         }
-        try await startUpdate(app)
     }
 
-    /// Requests every available update in turn; the downloads themselves run
-    /// up to three at a time. Each still needs its own install confirmation.
+    func canStartUpdate(_ app: TrackedApp) -> Bool {
+        guard let account = account(for: app), !AppStore.this.needsSignIn(account) else { return false }
+        if let attempt = attempt(for: app), attempt.issue == nil { return false }
+        return updateDownload(for: app) == nil
+    }
+
+    /// Requests every available update in turn. A missing account requires
+    /// an explicit choice on the row before it can join a batch.
     func updateAll() async {
-        for app in availableUpdates where updateDownload(for: app) == nil {
+        for app in availableUpdates where canStartUpdate(app) {
             try? await startUpdate(app)
         }
     }

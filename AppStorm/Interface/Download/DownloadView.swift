@@ -15,9 +15,9 @@ struct DownloadView: View {
 
     private var isEmpty: Bool {
         #if os(iOS)
-            vm.manifests.isEmpty && tracker.apps.isEmpty
+            vm.manifests.isEmpty && vm.resolutions.pending.isEmpty && tracker.trackedCount == 0
         #else
-            vm.manifests.isEmpty
+            vm.manifests.isEmpty && vm.resolutions.pending.isEmpty
         #endif
     }
 
@@ -48,7 +48,7 @@ struct DownloadView: View {
             } else {
                 Form {
                     #if os(iOS)
-                        if !tracker.apps.isEmpty {
+                        if tracker.trackedCount > 0 {
                             UpdatesSection()
                         }
                     #endif
@@ -56,7 +56,7 @@ struct DownloadView: View {
                         packageList
                     } header: {
                         #if os(iOS)
-                            if !tracker.apps.isEmpty, !vm.manifests.isEmpty {
+                            if tracker.trackedCount > 0, (!vm.manifests.isEmpty || !vm.resolutions.pending.isEmpty) {
                                 Text("Downloads")
                             }
                         #endif
@@ -70,6 +70,9 @@ struct DownloadView: View {
             }
         }
         .formStyle(.grouped)
+        .alert("Couldn’t remove all selected downloads. Check the Downloads list and try again.", isPresented: $vm.deletionFailed) {
+            Button("OK") {}
+        }
         .navigationDestination(for: PackageManifest.self) { manifest in
             PackageView(pkg: manifest)
         }
@@ -80,7 +83,20 @@ struct DownloadView: View {
         }
     }
 
+    @ViewBuilder
     private var packageList: some View {
+        ForEach(vm.resolutions.pending) { request in
+            HStack {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading) {
+                    Text(request.name)
+                    Text("Requesting download…").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Cancel", role: .destructive) { vm.resolutions.cancel(request.id) }
+                    .buttonStyle(.borderless)
+            }
+        }
         ForEach(vm.manifests, id: \.id) { req in
             PackageManifestRow(manifest: req)
         }
@@ -94,7 +110,7 @@ private struct PackageManifestRow: View {
     var body: some View {
         NavigationLink(value: manifest) {
             VStack(spacing: 8) {
-                ArchivePreviewView(archive: manifest.package)
+                ArchivePreviewView(archive: manifest.downloadedPackage)
                 SimpleProgress(progress: manifest.state.percent)
                     .animation(.interactiveSpring, value: manifest.state.percent)
                 HStack {
@@ -135,6 +151,8 @@ extension PackageManifest {
             ]
             .compactMap(\.self)
             .joined(separator: " ")
+        case .finalizing:
+            String(localized: "Preparing package…")
         case .paused:
             String(localized: "Paused")
         case .completed:

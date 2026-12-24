@@ -19,30 +19,23 @@ extension AppStore {
     @MainActor
     func authenticate(email: String, password: String, code: String, using session: ApplePackage.Authenticator?) async throws -> UserAccount {
         logger.info("starting authentication for user")
-        do {
-            let userAccount: UserAccount
+        return try await sessions.signIn(email: email) {
             if IPATool.isAvailable {
                 let ipatoolAccount = try await IPATool.login(email: email, password: password, code: code)
-                userAccount = try save(email: email, account: Self.appleAccount(from: ipatoolAccount), ipatool: ipatoolAccount)
-            } else {
-                let authenticator: ApplePackage.Authenticator
-                if let session {
-                    authenticator = session
-                } else {
-                    authenticator = try await ApplePackage.Authenticator()
-                }
-                let appleAccount = try await authenticator.authenticate(
-                    email: email,
-                    password: password,
-                    code: code,
-                )
-                userAccount = try save(email: email, account: appleAccount)
+                return UserAccount(account: Self.appleAccount(from: ipatoolAccount), ipatool: ipatoolAccount).removingPassword()
             }
-            logger.info("authentication successful for user")
-            return userAccount
-        } catch {
-            logger.error("authentication failed for user: \(error.localizedDescription)")
-            throw error
+            let authenticator: ApplePackage.Authenticator
+            if let session {
+                authenticator = session
+            } else {
+                authenticator = try await ApplePackage.Authenticator()
+            }
+            let appleAccount = try await authenticator.authenticate(
+                email: email,
+                password: password,
+                code: code,
+            )
+            return UserAccount(account: appleAccount).removingPassword()
         }
     }
 
@@ -75,24 +68,5 @@ extension AppStore.UserAccount {
     func requireIPAToolAccount() throws -> IPAToolAccount {
         guard let ipatool else { throw IPAToolError.passwordTokenExpired }
         return ipatool
-    }
-}
-
-extension Error {
-    /// Apple rejected the account's session (its password token).
-    var isExpiredSession: Bool {
-        if let error = self as? IPAToolError {
-            return error == .passwordTokenExpired
-        }
-        // ApplePackage reports it as an NSError with this text.
-        return localizedDescription.localizedCaseInsensitiveContains("password token is expired")
-    }
-
-    /// The account holds no license for the app.
-    var isLicenseRequired: Bool {
-        if case .licenseRequired = self as? ApplePackageError {
-            return true
-        }
-        return self as? IPAToolError == .licenseRequired
     }
 }

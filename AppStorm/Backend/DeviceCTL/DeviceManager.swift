@@ -48,24 +48,26 @@
             }
         }
 
-        func install(ipa: URL, to device: DeviceCTL.Device) async -> Bool {
+        @MainActor
+        func install(package: PackageManifest, to device: DeviceCTL.Device) async -> Bool {
+            guard package.completed, busyDevices[device] == nil else { return false }
             resetError()
             let process = Process()
-            logger.info("installing \(ipa.lastPathComponent) to \(device.name)")
-
-            await MainActor.run { busyDevices[device] = process }
-            let result: Bool
+            busyDevices[device] = process
+            defer { busyDevices[device] = nil }
             do {
-                try await DeviceCTL.install(ipa: ipa, to: device, process: process)
+                try await package.installWhenReady { ipa in
+                    let token = Downloads.this.beginUse(package)
+                    defer { Downloads.this.endUse(token) }
+                    try await DeviceCTL.install(ipa: ipa, to: device, process: process)
+                }
                 logger.info("install succeeded for \(device.name)")
-                result = true
+                return true
             } catch {
                 logger.warning("install failed for \(device.name): \(error)")
                 updateError(error)
-                result = false
+                return false
             }
-            await MainActor.run { busyDevices[device] = nil }
-            return result
         }
 
         func markAppAsInstalled(package: AppStore.AppPackage, account: Account, to device: DeviceCTL.Device) {
@@ -73,7 +75,7 @@
                 package: package,
                 storeID: account.store,
                 region: ApplePackage.Configuration.countryCode(for: account.store) ?? "--",
-                accountID: account.appleId,
+                accountID: account.email,
             ))
         }
 
@@ -115,31 +117,35 @@
             return Set(updated)
         }
 
+        @MainActor
         func checkForUpdate(_ app: InstalledApp, for device: DeviceCTL.Device) {
+            guard busyDevices[device] == nil else { return }
+            let process = Process()
+            busyDevices[device] = process
+            app.state = .checking
             Task {
-                let process = Process()
-                await MainActor.run {
-                    busyDevices[device] = process
-                }
-                app.state = .checking
+                defer { busyDevices[device] = nil }
                 do {
                     try await _checkForUpdate(app, for: device, process: process)
+                    app.state = .idle
+                } catch is CancellationError {
+                    app.state = .idle
                 } catch {
                     logger.warning("failed to update \(app.info.id): \(error)")
                     app.state = .error(error.localizedDescription)
-                    try? await Task.sleep(for: .seconds(1))
-                }
-                app.state = .idle
-                await MainActor.run {
-                    busyDevices[device] = nil
                 }
             }
         }
 
+        @MainActor
         private func _checkForUpdate(_ app: InstalledApp, for device: DeviceCTL.Device, process: Process) async throws {
+            guard let login = AppStore.this.login(for: app.info.accountID) else {
+                throw AppStore.AuthenticationError.accountNotFound
+            }
             let latest = try await ApplePackage.Lookup.lookup(
                 bundleID: app.info.id,
                 countryCode: app.info.region,
+                entityType: app.info.package.entityType,
             )
 
             guard latest.version.compare(app.info.package.software.version, options: [.numeric]) == .orderedDescending else {
@@ -153,38 +159,19 @@
                 )
             }
             var updatedApp = app.info
-            updatedApp.package = .init(software: latest)
-            var request = await Downloads.this.downloadRequest(forArchive: updatedApp.package)
-            if request == nil {
-                try await Downloads.this.startDownload(for: updatedApp.package, accountID: updatedApp.accountID)
-                try await Task.sleep(for: .seconds(1))
-                request = await Downloads.this.downloadRequest(forArchive: updatedApp.package)
-            }
-            guard let request else {
-                logger.warning("failed to download \(updatedApp.id)")
-                throw NSError(
-                    domain: #function,
-                    code: 1,
-                    userInfo: [
-                        NSLocalizedDescriptionKey: "Download failed",
-                    ],
-                )
-            }
+            updatedApp.package = .init(software: latest, entityType: app.info.package.entityType)
+            let request = try await Downloads.this.startDownload(
+                for: updatedApp.package, login: login, region: updatedApp.region
+            )
             app.state = .downloading(request)
-            await request.waitForCompletion()
-            guard FileManager.default.fileExists(atPath: request.targetLocation.path) else {
-                logger.warning("failed to find the file after downloading \(updatedApp.id)")
-                throw NSError(
-                    domain: #function,
-                    code: 1,
-                    userInfo: [
-                        NSLocalizedDescriptionKey: "iPA not found",
-                    ],
-                )
+            try await request.installWhenReady { ipa in
+                guard AppStore.this.isCurrent(login) else { throw CancellationError() }
+                let token = Downloads.this.beginUse(request)
+                defer { Downloads.this.endUse(token) }
+                app.state = .installing
+                try await DeviceCTL.install(ipa: ipa, to: device, process: process)
             }
-
-            app.state = .installing
-            try await DeviceCTL.install(ipa: request.targetLocation, to: device, process: process)
+            updatedApp.package = request.downloadedPackage
             app.info = updatedApp
             // update(with:) replaces the equal existing member; insert() would
             // be a no-op here because equality ignores the version, leaving the

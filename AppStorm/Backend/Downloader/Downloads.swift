@@ -6,7 +6,6 @@
 //
 
 import ApplePackage
-@preconcurrency import Digger
 import Foundation
 import Logging
 
@@ -14,6 +13,7 @@ import Logging
 @MainActor
 class Downloads {
     static let this = Downloads()
+    let resolutions = DownloadResolutions<ApplePackage.DownloadOutput, PackageManifest>()
 
     @ObservationIgnored
     private var _manifests = Persist<[PackageManifest]>(key: "DownloadRequests", defaultValue: [])
@@ -21,11 +21,10 @@ class Downloads {
     @ObservationIgnored
     private var lastProgressUpdates: [UUID: CFAbsoluteTime] = [:]
 
-    /// Manifest IDs whose Digger callbacks are already attached, so a
-    /// pause/resume cycle does not register a second completion handler (which
-    /// would run finalize() twice and destroy the downloaded bytes).
-    @ObservationIgnored
-    private var registeredCallbacks: Set<UUID> = []
+    @ObservationIgnored private let transfers = TransferQueue(transport: DiggerTransport())
+    @ObservationIgnored private let uses = PackageFileUses()
+    @ObservationIgnored private var retries: [UUID: Task<Void, Never>] = [:]
+    var deletionFailed = false
 
     private static let speedFormatter: ByteCountFormatter = {
         let fmt = ByteCountFormatter()
@@ -53,7 +52,7 @@ class Downloads {
     private(set) var runningTaskCount: Int = 0
 
     private func refreshRunningTaskCount() {
-        runningTaskCount = manifests.count(where: { $0.state.status == .downloading })
+        runningTaskCount = manifests.count { $0.state.status == .downloading || $0.state.status == .finalizing }
     }
 
     private init() {
@@ -66,208 +65,198 @@ class Downloads {
         refreshRunningTaskCount()
     }
 
+    func persistNow() throws {
+        try _manifests.setAndSave(manifests)
+    }
+
     func saveManifests() {
         _manifests.save()
     }
 
-    /// The request holding the version `archive` names. Matching on bundle ID
-    /// and the requested version identifier alone treated every unpinned
-    /// download of an app as the same, so a newer release looked downloaded.
-    func downloadRequest(forArchive archive: AppStore.AppPackage) -> PackageManifest? {
-        manifests.first { $0.holds(archive) }
+    func downloadRequest(for package: AppStore.AppPackage, account: AppStore.UserAccount) -> PackageManifest? {
+        let wanted = DownloadTarget(package: package, account: account)
+        guard !wanted.region.isEmpty else { return nil }
+        let candidates = manifests.lazy.compactMap { manifest -> DownloadCandidate<PackageManifest>? in
+            guard let target = manifest.downloadTarget, target.bundleID == wanted.bundleID else { return nil }
+            return DownloadCandidate(
+                record: manifest, target: target, status: manifest.state.status, file: manifest.targetLocation
+            )
+        }
+        return wanted.preferred(in: candidates)
     }
 
-    /// Deletes completed downloads of older versions of the same app.
-    func removeOlderDownloads(than manifest: PackageManifest) {
-        let older = manifests.filter { other in
-            other.id != manifest.id
-                && other.package.id == manifest.package.id
-                && other.completed
-                && VersionOrder.isNewer(
-                    version: manifest.downloadedVersion, externalVersionID: manifest.externalVersionID,
-                    than: other.downloadedVersion, otherExternalVersionID: other.externalVersionID,
-                )
+    func add(request: PackageManifest) throws {
+        // A history selection must survive a restart even if transfer
+        // callbacks have not arrived yet.
+        try withMutation(keyPath: \.manifests) {
+            try _manifests.setAndSave(manifests + [request])
         }
-        for request in older {
-            logger.info("removing older download \(request.id) of \(request.package.software.bundleID)")
-            delete(request: request)
-        }
-    }
-
-    func add(request: PackageManifest) -> PackageManifest {
-        logger.info("adding download request \(request.id) - \(request.package.software.name)")
-        manifests.removeAll { $0.id == request.id }
-        manifests.append(request)
-        return request
     }
 
     func suspend(request: PackageManifest) {
-        logger.info("suspending download request id: \(request.id)")
-        DiggerManager.shared.stopTask(for: request.url)
+        guard [.pending, .downloading].contains(request.state.status) else { return }
+        retries.removeValue(forKey: request.id)?.cancel()
+        transfers.pause(id: request.id)
         request.state.resetIfNotCompleted()
+        statusChanged()
+    }
+
+    func resume(request: PackageManifest) {
+        guard isTracked(request), retries[request.id] == nil,
+              [.pending, .paused].contains(request.state.status) else { return }
+        request.state.start()
+        if !transfers.resume(id: request.id) {
+            submit(request)
+        }
+        statusChanged()
+    }
+
+    private func submit(_ request: PackageManifest) {
+        let package = request.package
+        let signatures = request.signatures
+        let metadata = request.iTunesMetadata
+        request.state = PackageState()
+        transfers.submit(id: request.id, url: request.url, destination: request.targetLocation) { file in
+            try StorePackageValidator.validate(at: file, package: package)
+            try await SignatureInjector.inject(sinfs: signatures, iTunesMetadata: metadata, into: file.path)
+        } notify: { [weak self, weak request] update in
+            guard let self, let request else { return }
+            self.receive(update, for: request)
+        }
+    }
+
+    private func receive(_ update: TransferQueue.Update, for request: PackageManifest) {
+        switch update {
+        case .started:
+            request.state.status = .downloading
+        case let .progress(fraction):
+            guard fraction.isFinite else { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            guard fraction >= 1 || now - (lastProgressUpdates[request.id] ?? 0) >= 0.2 else { return }
+            lastProgressUpdates[request.id] = now
+            request.state.percent = min(1, max(0, fraction))
+            return
+        case let .speed(bytes):
+            request.state.speed = Self.speedFormatter.string(fromByteCount: bytes)
+            return
+        case .finalizing:
+            request.state.status = .finalizing
+        case .completed:
+            request.state.complete()
+        case let .failed(error):
+            request.state.error = error.localizedDescription
+        }
+        lastProgressUpdates[request.id] = nil
+        statusChanged()
+    }
+
+    private func statusChanged() {
         refreshRunningTaskCount()
         saveManifests()
     }
 
-    func resume(request: PackageManifest) {
-        logger.info("resuming download request id: \(request.id)")
-        request.state.start()
-        let seed = DiggerManager.shared.download(with: request.url)
-
-        // Only attach callbacks once per manifest; a pause/resume cycle reuses
-        // the existing Digger seed and must not stack a second completion.
-        guard registeredCallbacks.insert(request.id).inserted else {
-            DiggerManager.shared.startTask(for: request.url)
+    func restart(request: PackageManifest) {
+        guard isTracked(request), request.state.status == .failed, retries[request.id] == nil else { return }
+        let store = AppStore.this
+        guard let target = request.downloadTarget else {
+            request.state.error = StoreDownloadError.invalidPackage.localizedDescription
+            saveManifests()
+            return
+        }
+        guard let account = store.eligibleAccounts(for: target.region).first(where: { $0.id == target.accountID }),
+              let login = store.login(for: account.id), !store.needsSignIn(account) else {
+            request.state.error = StoreIssue.expiredSession.message(price: nil)
             saveManifests()
             return
         }
 
-        seed
-            .speed { speedBytes in
-                Task { @MainActor in
-                    guard request.state.status == .downloading || request.state.status == .pending else { return }
-                    let wasDownloading = request.state.status == .downloading
-                    var newState = request.state
-                    newState.status = .downloading
-                    newState.speed = Self.speedFormatter.string(fromByteCount: Int64(speedBytes))
-                    request.state = newState
-                    if !wasDownloading {
-                        self.refreshRunningTaskCount()
-                    }
+        // A failed transfer may have an expired URL. Resolve the original
+        // build again and validate the response before replacing its details.
+        let package = request.downloadedPackage
+        request.state = PackageState()
+        statusChanged()
+        retries[request.id] = Task {
+            defer { if !Task.isCancelled { retries[request.id] = nil } }
+            do {
+                let output = try await resolveDownload(package, login: login)
+                try Task.checkCancellation()
+                guard isTracked(request), store.isCurrent(login), !store.needsSignIn(account) else {
+                    throw CancellationError()
                 }
+                try request.replaceDownload(with: output)
+                submit(request)
+            } catch {
+                guard !Task.isCancelled, isTracked(request) else { return }
+                let issue = store.isCurrent(login) ? StoreIssue(error) : .expiredSession
+                request.state.error = issue.message(price: package.software.price)
             }
-            .progress { progress in
-                Task { @MainActor in
-                    guard request.state.status == .downloading || request.state.status == .pending else { return }
-                    let now = CFAbsoluteTimeGetCurrent()
-                    let fraction = progress.fractionCompleted
-                    let last = self.lastProgressUpdates[request.id] ?? 0
-                    guard fraction >= 1.0 || (now - last) >= 0.2 else { return }
-                    self.lastProgressUpdates[request.id] = now
-
-                    let wasDownloading = request.state.status == .downloading
-                    var newState = request.state
-                    newState.status = .downloading
-                    newState.percent = fraction
-                    request.state = newState
-                    if !wasDownloading {
-                        self.refreshRunningTaskCount()
-                    }
-                }
-            }
-            .completion { completion in
-                Task { @MainActor in
-                    self.registeredCallbacks.remove(request.id)
-                    switch completion {
-                    case let .success(url):
-                        Task.detached {
-                            // The request may have been deleted (on its own or by
-                            // Delete All Downloads) while the transfer finished.
-                            // Writing its IPA now would leave a file no list shows.
-                            guard await self.isTracked(request) else {
-                                try? FileManager.default.removeItem(at: url)
-                                return
-                            }
-                            do {
-                                try await self.finalize(manifest: request, preparedContentAt: url)
-                                await MainActor.run {
-                                    guard self.isTracked(request) else {
-                                        // Deleted during signature injection.
-                                        request.delete()
-                                        return
-                                    }
-                                    request.state.complete()
-                                    self.refreshRunningTaskCount()
-                                    self.saveManifests()
-                                }
-                            } catch {
-                                await MainActor.run {
-                                    request.state.error = error.localizedDescription
-                                    self.refreshRunningTaskCount()
-                                    self.saveManifests()
-                                }
-                            }
-                        }
-                    case let .failure(error):
-                        let nsError = error as NSError
-                        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled {
-                            // User-initiated cancellation via cancelTask(), not an error
-                        } else if error is CancellationError {
-                            // Swift structured concurrency cancellation
-                        } else {
-                            request.state.error = error.localizedDescription
-                            self.saveManifests()
-                        }
-                        self.refreshRunningTaskCount()
-                    }
-                }
-            }
-        DiggerManager.shared.startTask(for: request.url)
-        saveManifests()
+            statusChanged()
+        }
     }
 
-    private func finalize(manifest: PackageManifest, preparedContentAt downloadedFile: URL) async throws {
-        // Verify the main bundle identity and platform before signature injection.
-        try StorePackageValidator.validate(at: downloadedFile, package: manifest.package)
-        try? FileManager.default.createDirectory(
-            at: manifest.targetLocation.deletingLastPathComponent(),
-            withIntermediateDirectories: true,
-        )
-        try? FileManager.default.removeItem(at: manifest.targetLocation)
+    func beginUse(_ manifest: PackageManifest) -> UUID { uses.begin(manifest) }
+    func endUse(_ token: UUID) { uses.end(token) }
 
-        let tempFile = manifest.targetLocation
-            .deletingLastPathComponent()
-            .appendingPathComponent(".\(manifest.targetLocation.lastPathComponent).unsigned")
-        try? FileManager.default.removeItem(at: tempFile)
-
-        logger.info("preparing signature: \(manifest.id)")
-        try FileManager.default.moveItem(at: downloadedFile, to: tempFile)
-        defer { try? FileManager.default.removeItem(at: tempFile) }
-
-        logger.info("injecting signatures: \(manifest.id)")
-        try await SignatureInjector.inject(
-            sinfs: manifest.signatures,
-            iTunesMetadata: manifest.iTunesMetadata,
-            into: tempFile.path,
-        )
-
-        logger.info("moving finalized file: \(manifest.id)")
-        try FileManager.default.moveItem(at: tempFile, to: manifest.targetLocation)
+    func removeOlderDownloads(after upgrade: DownloadTarget, keeping id: UUID) {
+        var removed = Set<UUID>()
+        for record in manifests {
+            do {
+                if try uses.removeIfEligible(
+                    record, after: upgrade, keeping: id, pending: UpdateTracker.this.isPendingInstallation(record.id)
+                ) {
+                    record.notifyRemoved()
+                    removed.insert(record.id)
+                }
+            } catch {
+                deletionFailed = true
+            }
+        }
+        forget(removed)
     }
 
     func delete(request: PackageManifest) {
-        logger.info("deleting download request id: \(request.id)")
-        DiggerManager.shared.cancelTask(for: request.url)
-        registeredCallbacks.remove(request.id)
-        request.delete()
-        manifests.removeAll(where: { $0.id == request.id })
-        refreshRunningTaskCount()
-    }
-
-    func restart(request: PackageManifest) {
-        logger.info("restarting download request id: \(request.id)")
-        DiggerManager.shared.cancelTask(for: request.url)
-        registeredCallbacks.remove(request.id)
-        request.delete()
-        request.state = .init()
-        resume(request: request)
+        guard isTracked(request) else { return }
+        transfers.cancel(id: request.id)
+        remove([request])
     }
 
     func removeAll() {
-        logger.info("deleting all download requests")
-        // Stop running transfers first, as delete(request:) does; otherwise they
-        // keep downloading and write IPAs that no longer belong to any request.
-        for request in manifests {
-            DiggerManager.shared.cancelTask(for: request.url)
-            request.delete()
+        resolutions.removeAll()
+        transfers.cancelAll()
+        remove(manifests)
+    }
+
+    private func remove(_ records: [PackageManifest]) {
+        var removed = Set<UUID>()
+        for record in records {
+            retries.removeValue(forKey: record.id)?.cancel()
+            lastProgressUpdates[record.id] = nil
+            do {
+                try record.delete()
+                record.notifyRemoved()
+                removed.insert(record.id)
+            } catch {
+                // The file still belongs to this record. Keep it visible so
+                // users can retry deletion and waiters are never stranded.
+                if !record.completed { record.state.error = error.localizedDescription }
+                deletionFailed = true
+            }
         }
-        manifests.removeAll()
-        registeredCallbacks.removeAll()
-        lastProgressUpdates.removeAll()
-        refreshRunningTaskCount()
+        forget(removed)
+        statusChanged()
+    }
+
+    private func forget(_ removed: Set<UUID>) {
+        guard !removed.isEmpty else { return }
+        manifests.removeAll { removed.contains($0.id) }
+        do {
+            try persistNow()
+        } catch {
+            deletionFailed = true
+        }
     }
 
     private func isTracked(_ request: PackageManifest) -> Bool {
-        manifests.contains { $0.id == request.id }
+        manifests.contains { $0 === request }
     }
 }

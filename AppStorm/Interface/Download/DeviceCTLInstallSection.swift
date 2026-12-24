@@ -10,12 +10,8 @@
         @State private var installSuccess = false
         let package: PackageManifest
 
-        var ipaFile: URL {
-            package.targetLocation
-        }
-
         var software: Software {
-            package.package.software
+            package.downloadedPackage.software
         }
 
         var body: some View {
@@ -93,11 +89,11 @@
             }
             guard let device = dm.selectedDevice else { return }
             Task {
-                installSuccess = await dm.install(ipa: ipaFile, to: device)
+                installSuccess = await dm.install(package: package, to: device)
                 guard installSuccess else {
                     return
                 }
-                dm.markAppAsInstalled(package: package.package, account: package.account.account, to: device)
+                dm.markAppAsInstalled(package: package.downloadedPackage, account: package.account.account, to: device)
                 await fetchInstalledApp()
                 try? await Task.sleep(for: .seconds(1))
                 installSuccess = false // hide symbol

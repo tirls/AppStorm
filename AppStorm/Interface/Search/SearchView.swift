@@ -31,8 +31,8 @@ final class SearchFieldFocus {
 /// shows, in order of precedence: an error, progress, results, "no results",
 /// or — before the first search — recent searches.
 struct SearchView: View {
-    @AppStorage("searchKey") var searchKey = ""
-    @AppStorage("searchRegion") var searchRegion = "US"
+    @AppStorage(SearchPreference.searchKey.rawValue) var searchKey = ""
+    @AppStorage(SearchPreference.searchRegion.rawValue) var searchRegion = "US"
     @FocusState var searchKeyFocused
     @State private var searchFocus = SearchFieldFocus.shared
     @State private var searchType = EntityType.iPhone
@@ -44,10 +44,10 @@ struct SearchView: View {
 
     @State private var searchError: String?
     /// Newline-separated, newest first, at most `recentSearchLimit` terms.
-    @AppStorage("recentSearches") private var recentSearchesRaw = ""
+    @AppStorage(SearchPreference.recentSearches.rawValue) private var recentSearchesRaw = ""
     private let recentSearchLimit = 20
     #if DEBUG
-        @AppStorage("searchResults") // reduce API calls
+        @AppStorage(SearchPreference.searchResults.rawValue) // reduce API calls
         var searchResult: [AppStore.AppPackage] = []
     #else
         @State private var searchResult: [AppStore.AppPackage] = []

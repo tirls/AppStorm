@@ -47,6 +47,7 @@
                     AppRow(app: app) {
                         vm.checkForUpdate(app, for: device)
                     }
+                    .disabled(vm.busyDevices[device] != nil)
                 }
                 Text("\(installedApps.count) apps installed by App Storm")
             } header: {
@@ -93,6 +94,11 @@
                         .redacted(reason: .placeholder, isEnabled: vm.demoMode)
                         .font(.system(.footnote, design: .rounded))
                         .foregroundStyle(.secondary)
+                    if case let .error(message) = app.state {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
                 }
 
                 Spacer()
@@ -113,14 +119,6 @@
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(app.state != .idle)
-            }
-            .overlay {
-                if case let .error(message) = app.state {
-                    Text(message)
-                        .foregroundStyle(.red)
-                        .transition(.scale.combined(with: .opacity))
-                }
             }
             .animation(.smooth, value: app.state)
         }

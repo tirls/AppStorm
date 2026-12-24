@@ -31,12 +31,22 @@ struct ProductView: View {
     }
 
     var account: AppStore.UserAccount? {
-        vm.accounts.first { $0.id == selection }
+        eligibleAccounts.first { $0.id == selection }
+    }
+
+    private var selectedRequest: LicenseRequest? {
+        account.flatMap { vm.licenseRequest(for: $0, package: archive.package) }
+    }
+
+    private var needsSignIn: Bool {
+        guard let account else { return false }
+        return vm.needsSignIn(account)
     }
 
     @State private var selection: AppStore.UserAccount.ID = .init()
     @State private var licenseHint: Hint?
-    @State private var showLicenseAlert = false
+    @State private var licensePrompt: LicenseRequest?
+    @State private var purchaseID: UUID?
     @State private var hint: Hint?
 
     let sizeFormatter: ByteCountFormatter = {
@@ -56,7 +66,7 @@ struct ProductView: View {
     var body: some View {
         Form {
             accountSelector
-            if let account, vm.needsSignIn(account) {
+            if let account, needsSignIn {
                 SignInAgainSection(account: account)
             }
             buttons
@@ -77,13 +87,22 @@ struct ProductView: View {
         }
         .formStyle(.grouped)
         .onAppear {
-            selection = eligibleAccounts.first?.id ?? .init()
+            if account == nil { selection = eligibleAccounts.first?.id ?? .init() }
+        }
+        .onChange(of: selectedRequest) {
+            licensePrompt = nil
+            purchaseID = nil
+            hint = nil
+            licenseHint = nil
         }
         .navigationDestination(for: PackageManifest.self) { manifest in
             PackageView(pkg: manifest)
         }
         .navigationTitle("Select Account")
-        .alert("License Required", isPresented: $showLicenseAlert) {
+        .alert("License Required", isPresented: Binding(
+            get: { licensePrompt != nil && licensePrompt == selectedRequest && !needsSignIn },
+            set: { if !$0 { licensePrompt = nil } }
+        ), presenting: licensePrompt) { request in
             var confirmRole: ButtonRole?
             #if compiler(>=6.2)
                 if #available(iOS 26.0, macOS 26.0, *) {
@@ -93,29 +112,33 @@ struct ProductView: View {
 
             return Group {
                 Button("Acquire License", role: confirmRole) {
-                    Task {
-                        do {
-                            try await acquireLicense()
-                        } catch {
-                            licenseHint = Hint(message: error.localizedDescription, color: .red)
-                        }
-                    }
+                    guard request == selectedRequest, purchaseID == nil else { return }
+                    let id = UUID()
+                    purchaseID = id
+                    Task { await acquireLicense(request, id: id) }
                 }
 
                 Button("Cancel", role: .cancel) {}
             }
-        } message: {}
+        } message: { request in
+            Text(request.prompt(appName: archive.package.software.name, update: false, hideAccount: vm.demoMode))
+        }
     }
 
-    /// Requests a license for the current account. Sets `licenseHint` to a
-    /// success message; callers handle errors.
-    private func acquireLicense() async throws {
-        guard let account else { return }
-        switch try await vm.acquireLicense(accountID: account.id, package: archive.package) {
-        case .acquired:
-            licenseHint = Hint(message: String(localized: "Request Succeeded"), color: .green)
-        case .alreadyOwned:
-            licenseHint = Hint(message: String(localized: "This account already owns a license for this app."), color: .green)
+    private func acquireLicense(_ request: LicenseRequest, id: UUID) async {
+        guard purchaseID == id else { return }
+        defer { if purchaseID == id { purchaseID = nil } }
+        do {
+            let result = try await vm.acquireLicense(
+                request, package: archive.package,
+                selection: { purchaseID == id && !needsSignIn ? selectedRequest : nil }
+            )
+            guard purchaseID == id, request == selectedRequest else { return }
+            hint = nil
+            licenseHint = Hint(message: result.message, color: .green)
+        } catch {
+            guard purchaseID == id, request == selectedRequest, !(error is CancellationError) else { return }
+            licenseHint = Hint(message: StoreIssue(error).message(price: request.price), color: .red)
         }
     }
 
@@ -175,14 +198,11 @@ struct ProductView: View {
     var pricing: some View {
         Section {
             Text("\(archive.formattedPrice ?? "N/A")")
-            if archive.price == 0 {
-                AsyncButton {
-                    try await acquireLicense()
-                } label: {
-                    Text("Acquire License")
+            if StoreIssue.licenseRequired.canAcquireLicense(price: archive.price), !needsSignIn {
+                Button("Acquire License") {
+                    licensePrompt = selectedRequest
                 }
-                .disabledWhenLoading()
-                .disabled(account == nil)
+                .disabled(account == nil || purchaseID != nil)
             }
         } header: {
             Text("Pricing")
@@ -190,8 +210,8 @@ struct ProductView: View {
             if let licenseHint {
                 Text(licenseHint.message)
                     .foregroundStyle(licenseHint.color ?? .primary)
-            } else {
-                Text("Acquiring a license is not available for paid apps. Purchase from the App Store first, then download here. If you've already purchased it, this may fail.")
+            } else if archive.price != 0 {
+                Text(StoreIssue.licenseRequired.message(price: archive.price))
             }
         }
     }
@@ -215,27 +235,29 @@ struct ProductView: View {
 
     var buttons: some View {
         Section {
-            if let req = dvm.downloadRequest(forArchive: archive.package) {
+            if let account, let req = dvm.downloadRequest(for: archive.package, account: account) {
                 NavigationLink(value: req) {
                     Text("Show Download")
                 }
             } else {
                 AsyncButton {
-                    guard let account else { return }
+                    guard let target = selectedRequest else { return }
                     do {
-                        try await dvm.startDownload(for: archive.package, accountID: account.id)
-                        hint = Hint(message: String(localized: "Download Requested"), color: nil)
-                        if let req = dvm.downloadRequest(forArchive: archive.package) {
-                            navigationPath.append(req)
-                        }
+                        let request = try await dvm.startDownload(
+                            for: archive.package, login: target.login, region: region,
+                            stillSelected: { target == selectedRequest }
+                        )
+                        guard target == selectedRequest else { return }
+                        navigationPath.append(request)
                     } catch {
-                        if case ApplePackageError.licenseRequired = error, archive.package.software.price == 0 {
-                            showLicenseAlert = true
-                        } else if error.isExpiredSession {
-                            // Retrying cannot help; the section above offers to sign in again.
-                            hint = Hint(message: error.localizedDescription, color: .red)
+                        guard target == selectedRequest else { return }
+                        guard !(error is CancellationError) else { return }
+                        let issue = StoreIssue(error)
+                        if issue.canAcquireLicense(price: archive.price), !needsSignIn {
+                            hint = nil
+                            licensePrompt = target
                         } else {
-                            hint = Hint(message: String(localized: "Unable to retrieve download URL. Please try again later.") + "\n" + error.localizedDescription, color: .red)
+                            hint = Hint(message: issue.downloadMessage(price: archive.price), color: .red)
                         }
                         throw error
                     }
@@ -243,7 +265,7 @@ struct ProductView: View {
                     Text("Request Download")
                 }
                 .disabledWhenLoading()
-                .disabled(account == nil)
+                .disabled(account == nil || needsSignIn || purchaseID != nil)
             }
         } header: {
             Text("Download")

@@ -194,6 +194,7 @@ struct SettingView: View {
         }
         .alert("Reset Application", isPresented: $showResetConfirmation) {
             Button("Reset", role: .destructive) {
+                SearchPreference.reset()
                 try? FileManager.default.removeItem(at: documentsDirectory)
                 try? FileManager.default.removeItem(at: temporaryDirectory)
                 #if canImport(UIKit)

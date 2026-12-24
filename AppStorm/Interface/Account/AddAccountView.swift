@@ -121,6 +121,8 @@ struct AddAccountView: View {
                         _ = try await vm.authenticate(email: email, password: password, code: code, using: session)
                         logger.info("authentication successful for user")
                         dismiss()
+                    } catch is CancellationError {
+                        return
                     } catch {
                         logger.error("authentication failed: \(error.localizedDescription)")
                         self.error = error

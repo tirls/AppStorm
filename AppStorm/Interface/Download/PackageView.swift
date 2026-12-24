@@ -16,9 +16,10 @@ import SwiftUI
 
 struct PackageView: View {
     @State var pkg: PackageManifest
+    @State private var fileUse: UUID?
 
     var archive: AppStore.AppPackage {
-        pkg.package
+        pkg.downloadedPackage
     }
 
     var url: URL {
@@ -151,12 +152,14 @@ struct PackageView: View {
                         Text("\(Int(pkg.state.percent * 100))%...")
                     case .downloading:
                         Text("\(Int(pkg.state.percent * 100))%...")
+                    case .finalizing:
+                        Text("Preparing package…")
                     case .paused:
                         Text("Paused at \(Int(pkg.state.percent * 100))%")
                     case .completed:
                         Group {}
                     case .failed:
-                        Text("Download failed.")
+                        Text(pkg.state.error ?? String(localized: "Download failed."))
                     }
                 }
             }
@@ -187,5 +190,12 @@ struct PackageView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(pkg.package.software.name)
+        .onAppear {
+            if fileUse == nil { fileUse = downloads.beginUse(pkg) }
+        }
+        .onDisappear {
+            if let fileUse { downloads.endUse(fileUse) }
+            fileUse = nil
+        }
     }
 }
